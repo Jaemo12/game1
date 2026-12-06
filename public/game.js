@@ -1880,6 +1880,10 @@ const MAP_LOOK = {
   facility: ['linear-gradient(#0a0e16, #1c2636 55%, #3a5a78)', '#2a2e36'],
   split: ['linear-gradient(#1a2348, #6a3a58 55%, #ffa060)', '#3a3430'],
   academy: ['linear-gradient(#020414, #0e1440 55%, #3a1a6a)', 'linear-gradient(90deg, #14182a 45%, #00b8ff 45% 50%, #14182a 50%)'],
+  transit: ['linear-gradient(#050814, #10203a 55%, #00b8ff)', '#1c2028'],
+  rooftop: ['linear-gradient(#1a2040, #4a2858 55%, #ff2bd6)', '#2c303a'],
+  vault: ['linear-gradient(#040a14, #0e2438 55%, #00e5ff)', '#1a222c'],
+  canal: ['linear-gradient(#1a1828, #4a3238 55%, #ff8a00)', '#2e2622'],
 };
 function buildMapPicker() {
   $('maps').innerHTML = MAPS.map((m) => {

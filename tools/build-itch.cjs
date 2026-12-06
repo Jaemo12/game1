@@ -9,7 +9,7 @@ fs.cpSync(path.join(root, 'public'), out, { recursive: true });
 const three = path.join(root, 'node_modules', 'three');
 const vendor = path.join(out, 'vendor', 'three');
 fs.cpSync(path.join(three, 'build', 'three.module.js'), path.join(vendor, 'build', 'three.module.js'));
-for (const d of ['postprocessing', 'shaders', 'environments', 'geometries']) {
+for (const d of ['postprocessing', 'shaders', 'environments', 'geometries', 'loaders', 'utils']) {
   fs.cpSync(path.join(three, 'examples', 'jsm', d), path.join(vendor, 'examples', 'jsm', d), { recursive: true });
 }
 fs.cpSync(path.join(three, 'LICENSE'), path.join(vendor, 'LICENSE'));

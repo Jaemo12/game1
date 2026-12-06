@@ -684,6 +684,43 @@ export const MAPS = [
       skyline: { color: 0x1c1e26, windows: 0, beacons: false },
     },
   },
+  {
+    id: 'transit', name: 'Neon Transit', tag: 'Asymmetric subway station. Ticket hall CQB vs train platform.',
+    env: {
+      sky: DUSK_SKY, fog: { color: [0.05, 0.06, 0.1], density: 0.012 }, exposure: 1.05, bloom: 0.4,
+      hemi: { sky: 0x90b0e0, ground: 0x2a2430, intensity: 1.05 }, sun: { color: 0xd0e4ff, intensity: 0.7, pos: [-20, 45, 20] },
+      floor: 'asphalt', wall: 'panel', wallLight: CYAN, wallSigns: [], rain: false, hologram: false,
+      skyline: { color: 0x14161e, windows: 0, beacons: false },
+    },
+  },
+  {
+    id: 'rooftop', name: 'Skyline Rooftop', tag: 'Open-air helipad & penthouse. Two-tier perches and skybridge.',
+    env: {
+      sky: DUSK_SKY, fog: { color: [0.22, 0.16, 0.24], density: 0.008 }, exposure: 1.05, bloom: 0.35,
+      hemi: { sky: 0x9ab0e8, ground: 0x3a2a24, intensity: 1.1 }, sun: { color: 0xffb27a, intensity: 2.1, pos: [-40, 26, -30] },
+      floor: 'asphalt', wall: 'concrete', wallLight: PINK, openSky: true,
+      lamps: [[18, 18, PINK], [-18, -18, CYAN], [18, -18, ORANGE], [-18, 18, CYAN]],
+      wallSigns: [], rain: false, hologram: false, skyline: { color: 0x181a24, windows: 0.55, beacons: true },
+    },
+  },
+  {
+    id: 'vault', name: 'Data Vault', tag: 'Concentric ring around a 4-window server core.',
+    env: {
+      sky: DUSK_SKY, fog: { color: [0.04, 0.06, 0.1], density: 0.012 }, exposure: 1.1, bloom: 0.4,
+      hemi: { sky: 0xb0d0f0, ground: 0x303844, intensity: 1.1 }, sun: { color: 0xe0f0ff, intensity: 0.8, pos: [20, 50, -15] },
+      floor: 'dock', wall: 'panel', wallLight: CYAN, wallSigns: [], rain: false, hologram: false,
+      skyline: { color: 0x141820, windows: 0, beacons: false },
+    },
+  },
+  {
+    id: 'canal', name: 'Canal District', tag: 'Tight west market vs long east canal with footbridge.',
+    env: {
+      sky: DUSK_SKY, fog: { color: [0.16, 0.14, 0.18], density: 0.011 }, exposure: 1.05, bloom: 0.3,
+      hemi: { sky: 0xaac0e0, ground: 0x4a3a2a, intensity: 1.1 }, sun: { color: 0xffd2a0, intensity: 1.4, pos: [-30, 35, 20] },
+      floor: 'asphalt', wall: 'brick', wallLight: ORANGE, wallSigns: [], rain: false, hologram: false,
+      skyline: { color: 0x1c1e26, windows: 0.25, beacons: false },
+    },
+  },
 ];
 // Every map uses a hand-designed room layout (see layouts.js): 80 m, a 5 m ceiling (Harbor stays open-air).
 const LOOK = {
@@ -695,6 +732,10 @@ const LOOK = {
   bazaar: { wall: 'concrete', color: SAND2, accent: ORANGE, themes: ['market', 'market', 'restaurant', 'lounge', 'market', 'library', 'restaurant'] },
   foundry: { wall: 'steel', color: STEEL_P, accent: ORANGE, themes: ['storage', 'factory', 'factory', 'office', 'storage', 'factory'] },
   facility: { wall: 'panel', color: 0xb8c4d4, accent: CYAN, themes: ['lounge', 'server', 'office', 'lab', 'storage', 'office', 'conference', 'lounge', 'conference'] }, harbor: { wall: 'container', color: RUST, height: 4.8 },
+  transit: { wall: 'panel', color: 0xa8b4c4, accent: CYAN, themes: ['office', 'lounge', 'arcade', 'restaurant', 'storage', 'office'] },
+  rooftop: { wall: 'concrete', color: 0x969aa4, accent: PINK, height: 8 },
+  vault: { wall: 'panel', color: 0x9aa8bc, accent: CYAN, themes: ['office', 'office', 'server', 'lab', 'storage', 'conference', 'server'] },
+  canal: { wall: 'brick', color: 0xa67c6a, accent: ORANGE, themes: ['market', 'restaurant', 'arcade', 'market', 'lounge'] },
 };
 for (const m of MAPS) {
   const spec = LAYOUTS[m.id];
