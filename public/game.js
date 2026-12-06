@@ -344,7 +344,7 @@ function dressWall(b) {
 const kitLoader = new GLTFLoader();
 const kitCache = new Map();
 function kitModel(name) {
-  if (!kitCache.has(name)) kitCache.set(name, kitLoader.loadAsync(`./models/kit/${name}.gltf`).then((g) => {
+  if (!kitCache.has(name)) kitCache.set(name, kitLoader.loadAsync(name.endsWith('.glb') ? `./models/${name}` : `./models/kit/${name}.gltf`).then((g) => {
     g.scene.updateMatrixWorld(true);
     g.scene.traverse((o) => { if (o.isMesh) { o.material.side = THREE.FrontSide; for (const k of ['map', 'normalMap', 'roughnessMap']) if (o.material[k]) o.material[k].anisotropy = 4; } });
     return { scene: g.scene, box: new THREE.Box3().setFromObject(g.scene) };
@@ -364,6 +364,14 @@ function fitKit(name, parent, w, h, d, y0 = 0, done) {
   }).catch((e) => console.warn('model', name, e));
 }
 const hiddenMat = new THREE.MeshBasicMaterial({ visible: false }); // still stops bullets, just is not drawn
+
+// Swap a prop's plain shapes for a model made in Blender (tools/blender/build_props.py, public/models/props) once it
+// has loaded. The collision box stays the same.
+const pickOf = (list) => list[Math.floor(drand() * list.length)];
+function swapFor(g, name, w, h, d) {
+  const plainParts = [...g.children];
+  fitKit(name, g, w, h, d, 0, () => plainParts.forEach((p) => g.remove(p)));
+}
 
 // Props: small things that make a space look lived-in. Most block movement (as a box).
 const PROP_COLORS = [0xc0503a, 0x3a78b0, 0x3c9a5c, 0xd9a03a, 0xe8e8e0, 0x8a4aa8];
@@ -390,6 +398,7 @@ function addProp([kind, px, pz, rot = 0, color]) {
       wh.rotation.x = Math.PI / 2; wh.position.set(wx, 0.36, wz); g.add(wh);
     }
     cw = 4.2; cd = 1.9; ch = 1.35;
+    swapFor(g, `props/car_${pickOf(['red', 'blue', 'white'])}.glb`, 4.3, 1.46, 1.92);
   } else if (kind === 'planter') {
     const tub = [decoBox(1.6, 0.55, 1.6, 0, 0.275, 0, plain(0x8d8374), g), decoBox(1.4, 0.06, 1.4, 0, 0.56, 0, plain(0x3a2a1c), g)];
     fitKit('planter', g, 1.6, 0.58, 1.6, 0, () => tub.forEach((p) => g.remove(p)));
@@ -404,11 +413,13 @@ function addProp([kind, px, pz, rot = 0, color]) {
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 1.3), plain(0x101820, { glow: 0x7fd8ff, glowK: 0.8 }));
     face.position.set(0, 1.15, 0.405); g.add(face);
     cw = 1; cd = 0.8; ch = 2;
+    swapFor(g, `props/vending_machine_${pickOf(['red', 'blue'])}.glb`, 1.0, 2.0, 0.84);
   } else if (kind === 'bench') {
     decoBox(1.8, 0.08, 0.5, 0, 0.5, 0, plain(0x7a5a3a), g);
     decoBox(1.8, 0.4, 0.06, 0, 0.8, -0.22, plain(0x7a5a3a), g);
     for (const lx of [-0.8, 0.8]) decoBox(0.08, 0.5, 0.45, lx, 0.25, 0, plain(0x2a2a2e, { metal: 0.5 }), g);
     cw = 1.8; cd = 0.5; ch = 0.9;
+    swapFor(g, 'props/bench.glb', 1.8, 0.95, 0.66);
   } else if (kind === 'stall') { // market stall: counter, goods, striped canopy
     decoBox(2.4, 0.9, 1.1, 0, 0.45, 0, plain(0x8a6a42), g);
     decoBox(2.2, 0.08, 0.9, 0, 0.94, 0, plain(0xe8dcc0), g);
@@ -416,6 +427,7 @@ function addProp([kind, px, pz, rot = 0, color]) {
     for (const [px2, pz2] of [[-1.1, -0.5], [1.1, -0.5], [-1.1, 0.5], [1.1, 0.5]]) decoBox(0.07, 2.3, 0.07, px2, 1.15, pz2, plain(0x5a4028), g);
     for (let i = 0; i < 5; i++) decoBox(0.5, 0.06, 1.5, -1.0 + i * 0.5, 2.3, 0, plain(i % 2 ? 0xf4f0e4 : col, { rough: 0.9 }), g);
     cw = 2.4; cd = 1.1; ch = 0.95;
+    swapFor(g, `props/market_stall_${pickOf(['red', 'green'])}.glb`, 2.6, 2.48, 1.66);
   } else if (kind === 'fountain') {
     const basin = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.6, 0.7, 24), plain(0xb9a88c));
     basin.position.y = 0.35; basin.castShadow = true; g.add(basin);
@@ -454,13 +466,23 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
     fitKit(name, m, w, h, d, -h / 2, () => { m.material = hiddenMat; m.castShadow = false; });
   }
 
-  if (type === 'barrier') { // yellow/black hazard band on both long sides
+  if (type === 'barrier') { // a concrete jersey barrier (or a sandbag wall), made in Blender; the plain box stays as its collider
     const long = w > d;
+    const holder = new THREE.Group();
+    if (!long) holder.rotation.y = Math.PI / 2; // the model runs along x
+    m.add(holder);
+    let band = null;
+    fitKit(`props/${ENV.barrier || 'jersey_barrier'}.glb`, holder, long ? w : d, h, long ? d : w, -h / 2, () => {
+      m.material = hiddenMat; m.castShadow = false;
+      if (band) scene.remove(band);
+    });
+    // until it loads: the old yellow/black hazard band on both long sides
     const sw = long ? w * 0.98 : w + 0.012, sd = long ? d + 0.012 : d * 0.98;
     const sg = boxUV(new THREE.BoxGeometry(sw, 0.2, sd), sw, 0.2, sd, 0.6);
     const stripe = new THREE.Mesh(sg, getHazard());
     stripe.position.set(x, y + h - 0.25, z);
     scene.add(stripe);
+    band = stripe;
   }
   if (['concrete', 'panel', 'plaster', 'brick', 'sand'].includes(type) && h > 0.9 && b.c) { // a thin neon accent line near the top
     const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.035, d + 0.02), neonMat(b.c, 1.2));
@@ -620,6 +642,11 @@ if (INDOOR) {
 for (const [x, z, c] of (INDOOR && WH <= 5 ? [] : ENV.lamps)) { // lamp posts would poke through a low roof
   const lamp = makeLamp(x, z, c);
   scene.add(lamp.group, lamp.light);
+  const plainLamp = [...lamp.group.children].filter((o) => o.isMesh && !o.material.transparent); // pole, head, bulb (not the light beam)
+  fitKit('props/street_lamp.glb', lamp.group, 0.9, 5.68, 0.5, 0, (mdl) => {
+    plainLamp.forEach((o) => { o.material = hiddenMat; o.castShadow = false; }); // the pole still stops bullets
+    mdl.traverse((o) => { if (o.isMesh && o.material.emissiveMap) { o.material = o.material.clone(); o.material.emissive.set(c); } }); // lens in the lamp's colour
+  });
   colliders.push(lamp.collider);
   worldMeshes.push(lamp.pole);
 }

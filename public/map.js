@@ -44,7 +44,7 @@ const DEFS = [
       exposure: 1.0, bloom: 0.15, openSky: true,
       hemi: { sky: 0xd8e4ff, ground: 0x9a7a52, intensity: 1.15 },
       sun: { color: 0xffe2b8, intensity: 2.5, pos: [40, 55, 10] },
-      floor: 'dirt', wall: 'sand', wallLight: null, crates: ['crate_tarp'],
+      floor: 'dirt', wall: 'sand', wallLight: null, crates: ['crate_tarp'], barrier: 'sandbag_wall',
       rain: false, hologram: false,
       skyline: { color: 0x8f7d68, windows: 0.04, beacons: false },
     },
