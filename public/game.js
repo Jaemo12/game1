@@ -13,6 +13,8 @@ import { AVATARS, avatarById, buildAvatar } from './avatars.js';
 import { buildNav, findPath } from './nav.js';
 import { analyzeSites, spotsAround, nearestFree } from './tactics.js';
 import { createAudio } from './audio.js';
+import { loadGunPack } from './gunpack.js';
+import { decorateRooms } from './interiors.js';
 import { net, connect, send as netSend, waitFor, leave as netLeave } from './net.js';
 import {
   setMaxAnisotropy, concrete, asphalt, dockFloor, brick, waves, container, crate, steelPlates, hazard,
@@ -83,8 +85,10 @@ scene.fog = new THREE.FogExp2(FOG_COLOR, ENV.fog.density);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.35;
+// Maps are roofed (indoor): no sky, rain or skyline to draw. Harbor keeps its open sea view.
+const INDOOR = !ENV.openSide && !ENV.openSky;
 const sky = makeSky(ENV.sky);
-scene.add(sky);
+if (!INDOOR) scene.add(sky);
 
 let BASE_FOV = settings.fov; // Settings > Field of view
 const camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.05, 400);
@@ -435,7 +439,12 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
   return m;
 }
 BOXES.forEach((b) => addBox(b));
-(MAP.props || []).forEach(addProp);
+(MAP.props || []).forEach((p) => { if (!(p[0] === 'post' && ARENA.wallHeight <= 5)) addProp(p); });
+// Room interiors: themed floors, painted walls and furniture (interiors.js)
+if (MAP.interiors?.length) {
+  decorateRooms({ scene, rooms: MAP.interiors, grid: MAP.grid, cell: 2.5, half: ARENA.size / 2, height: WH, blocked: MAP.reserved,
+    addCollider: (x, z, w, d, h) => collide(x, 0, z, w, h, d) });
+}
 (function contactShadows() {
   const c = document.createElement('canvas'); c.width = 4; c.height = 64;
   const g2 = c.getContext('2d');
@@ -500,8 +509,42 @@ for (const [side, [x, z, w, d]] of Object.entries(WALLS)) {
   }
 }
 
+// Roof: one flat ceiling with tiles and lit panels painted into its texture (one draw call, no extra lights)
+if (INDOOR) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x2 = c.getContext('2d');
+  x2.fillStyle = '#2b2f38'; x2.fillRect(0, 0, 256, 256);
+  x2.strokeStyle = '#14161c'; x2.lineWidth = 4;
+  for (let i = 0; i <= 256; i += 64) { x2.beginPath(); x2.moveTo(i, 0); x2.lineTo(i, 256); x2.moveTo(0, i); x2.lineTo(256, i); x2.stroke(); }
+  x2.fillStyle = '#3a404c'; x2.fillRect(0, 116, 256, 24); // a beam
+  x2.shadowColor = '#dcecff'; x2.shadowBlur = 18; x2.fillStyle = '#f2f7ff';
+  x2.fillRect(44, 46, 40, 22); x2.fillRect(172, 188, 40, 22); // light panels
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(ARENA.size / 8, ARENA.size / 8);
+  tex.anisotropy = 4;
+  const roof = new THREE.Mesh(new THREE.PlaneGeometry(ARENA.size + 2, ARENA.size + 2), new THREE.MeshBasicMaterial({ map: tex }));
+  // Swap in the photo ceiling tiles (CC0 pack) once loaded, keeping a lit panel every few tiles.
+  const img = new Image();
+  img.onload = () => {
+    x2.drawImage(img, 0, 0, 256, 256);
+    x2.shadowColor = '#dcecff'; x2.shadowBlur = 14; x2.fillStyle = '#f4f8ff';
+    x2.fillRect(8, 8, 112, 112);
+    x2.shadowBlur = 0;
+    tex.repeat.set(ARENA.size / 4.8, ARENA.size / 4.8);
+    tex.needsUpdate = true;
+  };
+  img.src = './textures/ceiling-color.jpg';
+  roof.rotation.x = Math.PI / 2; // faces down
+  roof.position.y = WH;
+  roof.userData.noCull = true;
+  scene.add(roof);
+  scene.add(new THREE.AmbientLight(0xbfcbe0, 0.55)); // light bouncing around indoors
+}
+
 // Street lamps
-for (const [x, z, c] of ENV.lamps) {
+for (const [x, z, c] of (INDOOR && WH <= 5 ? [] : ENV.lamps)) { // lamp posts would poke through a low roof
   const lamp = makeLamp(x, z, c);
   scene.add(lamp.group, lamp.light);
   colliders.push(lamp.collider);
@@ -512,10 +555,10 @@ for (const [x, z, c] of ENV.lamps) {
 for (const [text, color, wall, along, width] of ENV.wallSigns) {
   const sign = makeSign(text, color, width);
   const inset = S - 0.04;
-  if (wall === 'N') { sign.position.set(along, 4.6, -inset); }
-  if (wall === 'S') { sign.position.set(along, 4.6, inset); sign.rotation.y = Math.PI; }
-  if (wall === 'E') { sign.position.set(inset, 4.6, along); sign.rotation.y = -Math.PI / 2; }
-  if (wall === 'W') { sign.position.set(-inset, 4.6, along); sign.rotation.y = Math.PI / 2; }
+  if (wall === 'N') { sign.position.set(along, Math.min(4.6, WH - 0.9), -inset); }
+  if (wall === 'S') { sign.position.set(along, Math.min(4.6, WH - 0.9), inset); sign.rotation.y = Math.PI; }
+  if (wall === 'E') { sign.position.set(inset, Math.min(4.6, WH - 0.9), along); sign.rotation.y = -Math.PI / 2; }
+  if (wall === 'W') { sign.position.set(-inset, Math.min(4.6, WH - 0.9), along); sign.rotation.y = Math.PI / 2; }
   scene.add(sign);
   animated.push(sign);
 }
@@ -528,7 +571,7 @@ for (const [text, color, x, y, z, rotY, width] of ENV.signs || []) {
 }
 
 // Hologram above the center
-if (ENV.hologram) {
+if (ENV.hologram && !INDOOR) {
   const hologram = makeHologram();
   scene.add(hologram);
   animated.push(hologram);
@@ -536,7 +579,7 @@ if (ENV.hologram) {
 
 // Weather
 let rain = null, ripples = null;
-if (ENV.rain) {
+if (ENV.rain && !INDOOR) {
   rain = makeRain(HIGH ? 2500 : 1000, ENV.rainColor);
   ripples = makeRipples(HIGH ? 200 : 90);
   scene.add(rain, ripples);
@@ -560,6 +603,7 @@ if (ENV.cranes) {
 
 // Backdrop: a city skyline with windows (and blinking aviation lights at night)
 (function backdrop() {
+  if (INDOOR) return;
   const sk = ENV.skyline;
   const c = document.createElement('canvas');
   c.width = 64; c.height = 128;
@@ -597,6 +641,108 @@ if (ENV.cranes) {
     for (const b of beacons) b.material.opacity = Math.sin(t * 2 + b.userData.phase) > 0.6 ? 1 : 0.05;
   } } });
 })();
+
+// ---------------------------------------------------------------- hide what walls block (indoor maps)
+// Walls that reach the ceiling hide whatever is behind them. For each 4 m square the camera can stand in, we work out
+// once (seen from above) which things could be visible, and skip drawing the rest.
+const CELL = 4;
+const occluders = !INDOOR ? [] : colliders.filter((c) => c.minY <= 0.05 && c.maxY >= WH - 0.05 && c.maxY < WH + 5
+  && Math.max(c.maxX - c.minX, c.maxZ - c.minZ) > 2);
+const cullables = [];
+if (occluders.length) {
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  for (const o of scene.children) {
+    if (!(o.isMesh || o.isGroup) || o.userData.noCull) continue;
+    box.setFromObject(o);
+    const w = box.max.x - box.min.x, d = box.max.z - box.min.z;
+    if (box.isEmpty() || w > 20 || d > 20) continue; // floor, merged shadows and long outer walls stay
+    const xs = [box.min.x, (box.min.x + box.max.x) / 2, box.max.x], zs = [box.min.z, (box.min.z + box.max.z) / 2, box.max.z];
+    const pts = [];
+    for (const x of xs) for (const z of zs) {
+      // walls touching this point never hide it (so a wall doesn't hide itself)
+      pts.push({ x, z, skip: new Set(occluders.filter((c) => x > c.minX - 0.5 && x < c.maxX + 0.5 && z > c.minZ - 0.5 && z < c.maxZ + 0.5)) });
+    }
+    cullables.push({ o, pts });
+  }
+}
+function segHits(ax, az, bx, bz, c) { // does the line a->b pass through the box (seen from above)?
+  let t0 = 0, t1 = 1;
+  const dx = bx - ax, dz = bz - az;
+  for (const [p, q] of [[-dx, ax - c.minX - 0.05], [dx, c.maxX - 0.05 - ax], [-dz, az - c.minZ - 0.05], [dz, c.maxZ - 0.05 - az]]) {
+    if (p === 0) { if (q < 0) return false; continue; }
+    const r = q / p;
+    if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+  }
+  return true;
+}
+const cellVis = new Map(); // 'ix,iz' -> what can be seen from that square
+const jobs = new Map();    // squares still being worked out, a few milliseconds per frame (so there's no hitch)
+function startJob(ix, iz) {
+  const eyes = [];
+  for (const fx2 of [-0.2, 0.5, 1.2]) for (const fz2 of [-0.2, 0.5, 1.2]) {
+    const x = (ix + fx2) * CELL, z = (iz + fz2) * CELL;
+    if (!occluders.some((c) => x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ)) eyes.push({ x, z });
+  }
+  return { eyes, vis: [], last: null };
+}
+function stepJob(job, until) { // returns true when finished
+  const { eyes, vis } = job;
+  const sees = (e, p) => {
+    // the wall that blocked the previous line usually blocks the next one too
+    if (job.last && !p.skip.has(job.last) && segHits(e.x, e.z, p.x, p.z, job.last)) return false;
+    for (const c of occluders) if (!p.skip.has(c) && segHits(e.x, e.z, p.x, p.z, c)) { job.last = c; return false; }
+    return true;
+  };
+  while (vis.length < cullables.length) {
+    const { pts } = cullables[vis.length];
+    vis.push(!eyes.length || eyes.some((e) => pts.some((p) => sees(e, p))));
+    if (performance.now() > until) return false;
+  }
+  return true;
+}
+function workOn(ix, iz, until) {
+  const key = ix + ',' + iz;
+  if (cellVis.has(key)) return true;
+  let job = jobs.get(key);
+  if (!job) jobs.set(key, (job = startJob(ix, iz)));
+  if (!stepJob(job, until)) return false;
+  cellVis.set(key, job.vis);
+  jobs.delete(key);
+  return true;
+}
+let cullKey = '';
+// Characters are the most expensive things to draw, so skip anyone who is fully behind walls.
+function behindWalls(p) {
+  const e = camera.position;
+  return [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].every(([ox, oz]) => occluders.some((c) => segHits(e.x, e.z, p.x + ox, p.z + oz, c)));
+}
+function cullCharacters() {
+  if (!occluders.length) return;
+  for (const b of bots) {
+    const show = !started || camera.position.y > WH || !behindWalls(b.pos);
+    for (const child of b.group.children) child.visible = show;
+  }
+}
+function updateCulling() {
+  if (!cullables.length) return;
+  const p = camera.position;
+  const ix = Math.floor(p.x / CELL), iz = Math.floor(p.z / CELL);
+  const showAll = !started || p.y > WH;
+  const until = performance.now() + 4;
+  const ready = !showAll && workOn(ix, iz, until);
+  const key = ready ? ix + ',' + iz : 'all';
+  if (key !== cullKey) {
+    cullKey = key;
+    const vis = ready ? cellVis.get(key) : null;
+    for (let i = 0; i < cullables.length; i++) cullables[i].o.visible = vis ? vis[i] : true;
+  }
+  if (ready) { // spare time: work out the neighbouring squares before you walk into them
+    for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+      if (performance.now() > until || !workOn(ix + ox, iz + oz, until)) break;
+    }
+  }
+}
 
 // Bot navigation grid for this map (see nav.js)
 const nav = buildNav(colliders, ARENA.size);
@@ -1351,7 +1497,8 @@ function applySkin() {
   part(g, 0.06, 0.05, 0.024, 0, 0.02, -0.7, vmDark);                 // muzzle clamp
   part(g, 0.06, 0.05, 0.024, 0, 0.02, -0.56, vmDark);
   part(g, 0.008, 0.035, 0.008, 0, 0.075, -0.68, vmDark);             // front post
-  part(g, 0.04, 0.022, 0.03, 0, 0.082, 0.04, vmDark);                // rear sight
+  part(g, 0.04, 0.008, 0.03, 0, 0.075, 0.04, vmDark);                // rear sight base
+  for (const s of [-1, 1]) part(g, 0.012, 0.018, 0.03, s * 0.012, 0.0835, 0.04, vmDark); // rear notch posts
   part(g, 0.05, 0.09, 0.16, 0, -0.02, 0.24, vmPoly);                 // stock
   part(g, 0.055, 0.1, 0.02, 0, -0.025, 0.325, vmDark);               // butt pad
   part(g, 0.003, 0.006, 0.2, 0.037, 0.0, -0.4, accent);              // accent stripe
@@ -1361,7 +1508,36 @@ function applySkin() {
 for (const g of Object.values(models)) { g.visible = false; vm.add(g); }
 applySkin();
 // Height of each gun's sight (in model space), so aiming puts it exactly in the middle of the screen.
-const SIGHT_Y = { rifle: 0.122, smg: 0.115, burst: 0.09, shotgun: 0.057, sniper: 0.088, pistol: 0.064, cannon: 0.088, knife: 0.1 };
+const SIGHT_Y = { rifle: 0.122, smg: 0.115, burst: 0.0925, shotgun: 0.057, sniper: 0.088, pistol: 0.065, cannon: 0.09, knife: 0.1 };
+// The small glowing sight dots were big and bloomed into a blob bigger than a head: make them tiny and dim.
+const sightDots = {};
+for (const [id, m] of Object.entries(models)) {
+  for (const ch of m.children) {
+    if (ch.geometry?.type === 'SphereGeometry' && ch.geometry.parameters.radius <= 0.006 && ch.material?.isMeshBasicMaterial) {
+      ch.scale.setScalar(0.4);
+      ch.material = ch.material.clone(); ch.material.color.multiplyScalar(0.45);
+      sightDots[id] = ch;
+    }
+  }
+}
+// Red dot and holo sights: while aiming, a crisp on-screen reticle replaces the 3D dot (exactly where shots go).
+const RETICLE = { rifle: 'dot', smg: 'holo' };
+// Swap in the downloaded gun models (gunpack.js) once they have loaded. Add ?oldguns to the URL to compare.
+if (!new URLSearchParams(location.search).has('oldguns')) {
+  loadGunPack(models).then((pack) => {
+    for (const [id, { group, sightY, optic }] of Object.entries(pack)) {
+      const old = models[id];
+      group.position.copy(old.position);
+      group.visible = old.visible;
+      old.visible = false;
+      vm.add(group);
+      models[id] = group;
+      SIGHT_Y[id] = sightY;
+      if (optic) RETICLE[id] = RETICLE[id] || 'dot'; else delete RETICLE[id]; // red-dot sights show a dot; the rest use their iron sights
+    }
+    if (pack[W.id]) equip(W.id, true);
+  });
+}
 // Magazines: the parts under each rifle are moved into their own group so a reload can pull them out.
 const MAG_RULES = {
   rifle: (p) => p.y <= -0.13 && p.z > -0.2 && p.z < -0.05,
@@ -1494,7 +1670,7 @@ function equip(id, instant = false) {
   gun.scopeLevel = 0; gun.ads = !W.scope && rmbHeld;
   gun.pendPitch = gun.pendYaw = 0;
   gun.nextFire = gun.switchEnd; // each weapon only waits for the switch animation
-  VM_ADS.set(0, -(SIGHT_Y[id] ?? 0.1) * vm.scale.y, -0.3); // line the sight up with the middle of the screen
+  VM_ADS.set(0, -(SIGHT_Y[id] ?? 0.1) * vm.scale.y, ({ pistol: -0.46, cannon: -0.44, shotgun: -0.34, burst: -0.33 })[id] ?? -0.3); // sight in the middle of the screen; handguns held further out
   for (const [k, g] of Object.entries(models)) g.visible = k === id;
   muzzleFlash.position.z = models[id].userData.muzzle;
   muzzleFlash.position.y = models[id].position.y + 0.02;
@@ -1701,6 +1877,7 @@ const MAP_LOOK = {
   alley: ['linear-gradient(#05040d, #1a0b2e 55%, #6a1450)', '#14141c'],
   bazaar: ['linear-gradient(#3a78c8, #d8c8a0 62%, #e8cf9a)', '#a89270'],
   foundry: ['linear-gradient(#05070c, #1a1612 60%, #6a3a1a)', '#1a1a1e'],
+  facility: ['linear-gradient(#0a0e16, #1c2636 55%, #3a5a78)', '#2a2e36'],
   split: ['linear-gradient(#1a2348, #6a3a58 55%, #ffa060)', '#3a3430'],
   academy: ['linear-gradient(#020414, #0e1440 55%, #3a1a6a)', 'linear-gradient(90deg, #14182a 45%, #00b8ff 45% 50%, #14182a 50%)'],
 };
@@ -1757,7 +1934,7 @@ $('avatars').addEventListener('click', (e) => {
 // ?test in the URL skips pointer lock (for automated checks) and exposes game state.
 const TEST = new URLSearchParams(location.search).has('test');
 if (TEST) {
-  window.__arena = { player, damage: (...x) => damage(...x), get colliders() { return colliders; }, get nav() { return nav; }, addFeed: (...a) => addFeed(...a), get FEED_EXTRA() { return FEED_EXTRA; },  get pings() { return pings; }, sendSay: (...a) => sendSay(...a), pingLook: () => pingLook(), sayLine: (i) => sayLine(i), endMatch: (o) => endMatch(o), get nades() { return nades; }, get smokes() { return smokes; }, get blindT() { return blindT; }, throwLocal: (t) => throwLocal(t), buyLocal: (i) => buyLocal(i), get bots() { return bots; }, keys, gun, setFiring: (v) => (firing = v), equip,
+  window.__arena = { player, noCull: () => { cullKey = 'off'; for (const c of cullables) c.o.visible = true; for (const b of bots) for (const ch of b.group.children) ch.visible = true; }, damage: (...x) => damage(...x), get colliders() { return colliders; }, get nav() { return nav; }, addFeed: (...a) => addFeed(...a), get FEED_EXTRA() { return FEED_EXTRA; },  get pings() { return pings; }, sendSay: (...a) => sendSay(...a), pingLook: () => pingLook(), sayLine: (i) => sayLine(i), endMatch: (o) => endMatch(o), get nades() { return nades; }, get smokes() { return smokes; }, get blindT() { return blindT; }, throwLocal: (t) => throwLocal(t), buyLocal: (i) => buyLocal(i), get bots() { return bots; }, keys, gun, setFiring: (v) => (firing = v), equip,
     renderer, scene, camera, composer, THREE, pause: (v) => (testPause = v), get stance() { return stance; }, vm, gunCam, get match() { return match; }, get charge() { return charge; }, get mode() { return mode; }, get ents() { return ents; }, get sfx() { return sfx; }, net, get proxies() { return proxies; }, get humans() { return humans; },
     get weapon() { return W.id; } };
 }
@@ -3668,6 +3845,7 @@ function nadeStep(n, dt) {
     }
   }
   if (n.pos.y < R) { n.pos.y = R; if (n.vel.y < 0) n.vel.y *= -0.35; if (Math.abs(n.vel.y) < 1) n.vel.y = 0; n.vel.x *= 0.82; n.vel.z *= 0.82; }
+  if (INDOOR && n.pos.y > WH - R) { n.pos.y = WH - R; if (n.vel.y > 0) n.vel.y *= -0.35; } // bounce off the roof
   for (const a of ['x', 'z']) if (Math.abs(n.pos[a]) > S - R) { n.pos[a] = Math.sign(n.pos[a]) * (S - R); n.vel[a] *= -0.4; }
 }
 
@@ -4114,6 +4292,8 @@ function tick(dt) {
     $('scope').style.display = scoped ? 'block' : 'none';
     $('crosshair').style.visibility = sighted ? 'hidden' : '';
   }
+  const ret = !scoped && sighted && gun.zoom > 0.85 ? RETICLE[W.id] || '' : '';
+  if ($('reticle').dataset.k !== ret) { $('reticle').dataset.k = ret; if (sightDots[W.id] && RETICLE[W.id]) sightDots[W.id].visible = !ret; }
 
   // Camera
   if (player.grounded && speed > 1) bob += dt * speed * 1.6;
@@ -4231,6 +4411,8 @@ function tick(dt) {
   if (gun.flashT > 0 && !muzzleFlash.userData.sized) { muzzleFlash.userData.sized = true; muzzleFlash.scale.setScalar((W.id === 'shotgun' ? 1.8 : W.id === 'sniper' ? 1.6 : W.id === 'cannon' ? 1.4 : 1) * rand(0.8, 1.25)); }
   if (gun.flashT <= 0) muzzleFlash.userData.sized = false;
   muzzleLight.intensity = gun.flashT > 0 ? 8 : 0;
+  updateCulling(); // last, once the camera is where this frame will be drawn from
+  cullCharacters();
 }
 
 if (TEST) {

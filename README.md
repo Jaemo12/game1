@@ -60,6 +60,16 @@ Free plan note: the server **sleeps after 15 minutes with nobody on it**. The fi
 
 **Graphics:** smoothed edges (FXAA) on Low, soft contact shadows where walls and objects meet the floor, a shadow under every character, a gentle filmic contrast curve. Aiming down sights now looks through the gun's actual sight (red dot, holo, iron sights), magazines drop out and slide back in on reload, the muzzle flash is a sharper starburst, and bullet hits kick up dust and sparks.
 
+**Indoor maps:** every map except Harbor has a roof with painted light panels (no sky, rain or city skyline to draw). **Facility** is built from rooms and doorways whose walls reach the ceiling, and there the game skips drawing anything (and anyone) fully behind walls. To keep a map open-air, set openSky: true in its env in public/map.js.
+
+**Gun models:** first-person guns come from Quaternius's free CC0 [Ultimate Gun Pack](https://quaternius.itch.io/50-lowpoly-guns) (public/models/guns, mapped in public/gunpack.js); the rifle, burst rifle and SMG get a red-dot sight. Add ?oldguns to the URL to see the old built-in guns.
+
+**Room interiors:** each furnished room gets a theme (office, server room, lab, storage, lounge, classroom, library, restaurant, arcade, market, factory, conference room) with its own floor, wall paint, skirting and furniture against the walls, chosen per map in LOOK in public/map.js and defined in public/interiors.js. Furniture never goes in doorways, on bombsites or on spawns.
+
+**Textures:** carpet, tiles, wallpaper, plaster and ceiling tiles are from a free CC0 [PBR texture pack on OpenGameArt](https://opengameart.org/content/pbr-texture-pack-low-resolution), shrunk to 512 px in public/textures.
+
+**Map layouts:** every map is hand-designed as rooms, halls and doorways in public/layouts.js (32 x 32 cells of 2.5 m, carved out of solid like a level blockout): three lanes, mid fights, two or three ways into each bombsite, defender rotate routes, windows and staggered cover so long hallways aren't one big sightline. Harbor stays an open-air container yard. Edit a map by moving its rooms rectangles; items place spawns, sites, cover and props.
+
 **Minimap:**` top-left, north is up. It shows you, your teammates, the bombsites and the charge. Enemies appear only while you or a teammate can see them (smoke hides them). The name of the area you are in shows under it. Area names for each map are in `callouts` in `public/map.js` (maps without them show sites, mid and spawns).
 
 **Pings and quick chat:** press **X** to ping the spot you are looking at (a marker with your name and the distance, visible through walls for 8 s, also on the minimap). Press **T** and then a number for a preset message (Rush A, Need help, Enemy spotted and so on, with your location added). In team modes only teammates see them. Messages appear on the left under the minimap.

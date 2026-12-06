@@ -113,6 +113,11 @@
     #endTable th { font-size: 10px; letter-spacing: .15em; opacity: .55; text-align: right; padding: 3px 6px; } #endTable th:first-child, #endTable td:first-child { text-align: left; }
     #endTable td { padding: 4px 6px; text-align: right; font-variant-numeric: tabular-nums; border-top: 1px solid #ffffff14; }
     #endTable tr.me td { background: #00e5ff14; }
+    #reticle { left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+    #reticle[data-k=""] { display: none; }
+    #reticle[data-k="dot"] { width: 4px; height: 4px; border-radius: 50%; background: #ff3048; box-shadow: 0 0 2px #ff3048; }
+    #reticle[data-k="holo"] { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #4dffb8cc; }
+    #reticle[data-k="holo"]::after { content: ""; position: absolute; left: 50%; top: 50%; width: 2px; height: 2px; margin: -1px 0 0 -1px; background: #4dffb8; border-radius: 50%; }
     #feed { right: 24px; top: 20px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
     #feed div { background: #05060dcc; border: 1px solid #ffffff22; padding: 5px 10px; border-radius: 6px; font-size: 14px; animation: fade 5s forwards; }
     @keyframes fade { 0%, 80% { opacity: 1 } 100% { opacity: 0 } }
@@ -167,7 +172,7 @@
     #endMvp, #endMe { margin-top: 10px; font-size: 14px; opacity: .8; }
     #kd { left: 50%; top: 52px; transform: translateX(-50%); display: flex; gap: 6px; }
     #kd div { background: #05060dcc; border: 1px solid #00e5ff33; border-radius: 8px; padding: 5px 12px; text-align: center; min-width: 64px; }
-    #kd .lbl { display: block; font-size: 9px; letter-spacing: .2em; opacity: .55; }
+    #kd .lbl { display: block; font-size: 11px; letter-spacing: .2em; opacity: .55; }
     #kd span:not(.lbl) { display: inline-block; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
     #kdK { color: var(--cyan); text-shadow: 0 0 10px var(--cyan); }
     #kdD { color: var(--pink); text-shadow: 0 0 10px var(--pink); }
@@ -384,6 +389,7 @@
   <div class="hud" id="nades"></div>
   <div class="hud" id="chatlog"></div>
   <div class="hud" id="chatmenu"></div>
+  <div class="hud" id="reticle" data-k=""></div>
   <div class="hud" id="dmgdir"></div>
   <div class="hud" id="hitmarker"></div>
   <div class="hud" id="vignette"></div>

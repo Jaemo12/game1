@@ -6,6 +6,8 @@
 //   p = paint/tint color, c = small neon accent color (used sparingly).
 // Players can jump about 1.4 m, so anything taller needs a crate (or similar) next to it.
 
+import { LAYOUTS, buildLayout } from './layouts.js';
+
 const CYAN = 0x00e5ff, PINK = 0xff2bd6, ORANGE = 0xff8a00, VIOLET = 0x8b5cff, GREEN = 0x7cff4f;
 // Neon Academy colors
 const SCHOOL_WALL = 0xc8d0e0, DESK = 0xe8ecf4, TEACHER = 0x5a6a8a, SHELF = 0x6a4a3a, BENCH = 0x8a93a8;
@@ -46,6 +48,36 @@ const DUSK_SKY = {
   sunDir: [-0.75, 0.25, -0.5], sunGlow: [1.2, 0.55, 0.25], cloudDark: [0.22, 0.17, 0.26], cloudLit: [0.8, 0.42, 0.3],
   below: [0.12, 0.1, 0.14], clouds: 0.7,
 };
+
+// ---- room maps: a 5 x 5 grid of 16 m rooms. D = wall with a 4 m doorway, S = solid wall, O = open (rooms merge).
+const ROOM_LINES = [-40, -24, -8, 8, 24, 40];
+function roomWalls(vert, horiz, h, colors) {
+  const out = [];
+  const add = (kind, fixed, a, b, alongZ, p) => {
+    if (kind === 'O') return;
+    const mid = (a + b) / 2;
+    for (const [s, e] of kind === 'D' ? [[a, mid - 2], [mid + 2, b]] : [[a, b]]) {
+      out.push(alongZ ? wall(fixed, s, fixed, e, h, p) : wall(s, fixed, e, fixed, h, p));
+    }
+  };
+  vert.forEach((row, r) => [...row].forEach((k, c) => add(k, ROOM_LINES[c + 1], ROOM_LINES[r], ROOM_LINES[r + 1], true, colors[(r + c) % colors.length])));
+  horiz.forEach((row, r) => [...row].forEach((k, c) => add(k, ROOM_LINES[r + 1], ROOM_LINES[c], ROOM_LINES[c + 1], false, colors[(r + c + 1) % colors.length])));
+  return out;
+}
+// A little cover in each room, kept away from the doorway lines in the middle.
+function roomCover() {
+  const out = [];
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
+    const x = -32 + c * 16, z = -32 + r * 16, k = (r * 3 + c * 5) % 4;
+    if ((c === 0 || c === 4) && r < 2) continue; // bombsites get their own
+    if ((r === 0 || r === 4) && c === 2) continue; // spawns stay clear
+    if (k === 0) out.push({ x: x - 4, y: 0, z: z - 4, w: 2.5, h: 2.5, d: 2.5, t: 'crate' }, { x: x + 4, y: 0, z: z + 3.5, w: 4, h: 1.2, d: 1, t: 'barrier' });
+    if (k === 1) out.push({ x: x + 4, y: 0, z: z - 4, w: 2, h: 1.25, d: 2, t: 'crate' }, { x: x - 4, y: 0, z: z + 4, w: 2, h: 1.25, d: 2, t: 'crate' });
+    if (k === 2) out.push({ x: x - 4.5, y: 0, z: z + 3.5, w: 1, h: 1.2, d: 4, t: 'barrier' }, { x: x + 4, y: 0, z: z - 4, w: 2.5, h: 2.4, d: 2.5, t: 'steel' });
+    if (k === 3) out.push({ x: x + 3.8, y: 0, z: z + 3.8, w: 2.5, h: 1.25, d: 2.5, t: 'crate' }, { x: x - 4, y: 0, z: z - 4.5, w: 4, h: 1.2, d: 1, t: 'barrier' });
+  }
+  return out;
+}
 
 export const MAPS = [
   // ---------------------------------------------------------------- Dusk Yard
@@ -605,7 +637,76 @@ export const MAPS = [
     },
   },
 
+  // ---------------------------------------------------------------- Facility
+  // A fully indoor map: rooms, doorways and halls under a low roof. Walls reach the ceiling, so only the rooms you
+  // can actually see are drawn. Attackers start south, the two bombsites are the tall north-west and north-east halls.
+  {
+    id: 'facility', name: 'Facility', tag: 'Indoor rooms and doorways under one roof. Close fights, feels big.',
+    size: 80, wallHeight: 5,
+    boxes: [
+      ...roomWalls(
+        ['DOOD', 'DSSD', 'SDDS', 'DSSD', 'DOOD'],
+        ['ODDDO', 'DSDSD', 'DSDSD', 'DDDDD'],
+        5, [0xb8c4d4, 0xcdbfa8, 0xa8bcb0],
+      ),
+      ...roomCover(),
+      // Site A (west) and Site B (east)
+      { x: -33, y: 0, z: -35, w: 6, h: 1.2, d: 4, t: 'concrete', p: OCHRE, c: CYAN },
+      { x: -28, y: 0, z: -20, w: 2.5, h: 2.5, d: 2.5, t: 'crate' }, { x: -36, y: 0, z: -18, w: 4, h: 1.2, d: 1, t: 'barrier' },
+      { x: 33, y: 0, z: -35, w: 6, h: 1.2, d: 4, t: 'concrete', p: OCHRE, c: PINK },
+      { x: 28, y: 0, z: -22, w: 2.5, h: 2.5, d: 2.5, t: 'crate' }, { x: 36, y: 0, z: -18, w: 4, h: 1.2, d: 1, t: 'barrier' },
+    ],
+    spawns: [[-36, 0, 36], [36, 0, 36], [0, 0, 36], [-36, 0, -12], [36, 0, -12], [0, 0, -36], [-16, 0, 0], [16, 0, 0]],
+    teamSpawns: {
+      a: [[-8, 0, 36], [-4, 0, 36], [0, 0, 36], [4, 0, 36], [8, 0, 36]],
+      b: [[-8, 0, -36], [-4, 0, -36], [0, 0, -36], [4, 0, -36], [8, 0, -36]],
+    },
+    sites: [{ name: 'A', x: -32, z: -28, r: 4.5 }, { name: 'B', x: 32, z: -28, r: 4.5 }],
+    callouts: [
+      { name: 'A Site', x: -32, z: -28 }, { name: 'B Site', x: 32, z: -28 }, { name: 'Defender Spawn', x: 0, z: -32 }, { name: 'Attacker Spawn', x: 0, z: 32 },
+      { name: 'A Link', x: -16, z: -16 }, { name: 'B Link', x: 16, z: -16 }, { name: 'North Hall', x: 0, z: -16 }, { name: 'Mid', x: 0, z: 0 },
+      { name: 'West Wing', x: -32, z: 0 }, { name: 'East Wing', x: 32, z: 0 }, { name: 'A Lower', x: -32, z: 16 }, { name: 'B Lower', x: 32, z: 16 },
+      { name: 'South Hall', x: 0, z: 16 },
+    ],
+    pickups: [
+      { t: 'hp', x: 0, z: 0 }, { t: 'hp', x: -32, z: 16 }, { t: 'hp', x: 32, z: 16 }, { t: 'hp', x: 0, z: -16 },
+      { t: 'ammo', x: -16, z: 0 }, { t: 'ammo', x: 16, z: 0 }, { t: 'ammo', x: -32, z: 32 }, { t: 'ammo', x: 32, z: 32 },
+    ],
+    env: {
+      sky: DUSK_SKY,
+      fog: { color: [0.05, 0.06, 0.09], density: 0.012 },
+      exposure: 1.1, bloom: 0.35,
+      hemi: { sky: 0xc8d8f0, ground: 0x605850, intensity: 1.1 },
+      sun: { color: 0xfff0dc, intensity: 0.8, pos: [-20, 50, 15] },
+      floor: 'dock', wall: 'wall', wallLight: CYAN,
+      lamps: [], wallSigns: [['FACILITY', CYAN, 'S', 0, 7], ['A', ORANGE, 'N', -32, 4], ['B', PINK, 'N', 32, 4]],
+      rain: false, hologram: false,
+      skyline: { color: 0x1c1e26, windows: 0, beacons: false },
+    },
+  },
 ];
+// Every map uses a hand-designed room layout (see layouts.js): 80 m, a 5 m ceiling (Harbor stays open-air).
+const LOOK = {
+  // themes: what each furnished room becomes, in order (see interiors.js)
+  yard: { wall: 'concrete', color: 0x9a948c, accent: PINK, themes: ['storage', 'office', 'lounge', 'storage', 'restaurant', 'office', 'factory'] },
+  alley: { wall: 'brick', color: 0xa0786a, accent: PINK, themes: ['market', 'restaurant', 'storage', 'arcade', 'lounge', 'restaurant'] },
+  academy: { wall: 'panel', color: SCHOOL_WALL, accent: CYAN, themes: ['office', 'library', 'lab', 'classroom', 'classroom', 'lounge', 'classroom', 'classroom'] },
+  split: { wall: 'concrete', color: 0xc4ae90, accent: ORANGE, themes: ['storage', 'office', 'conference', 'lounge', 'restaurant', 'office'] },
+  bazaar: { wall: 'concrete', color: SAND2, accent: ORANGE, themes: ['market', 'market', 'restaurant', 'lounge', 'market', 'library', 'restaurant'] },
+  foundry: { wall: 'steel', color: STEEL_P, accent: ORANGE, themes: ['storage', 'factory', 'factory', 'office', 'storage', 'factory'] },
+  facility: { wall: 'panel', color: 0xb8c4d4, accent: CYAN, themes: ['lounge', 'server', 'office', 'lab', 'storage', 'office', 'conference', 'lounge', 'conference'] }, harbor: { wall: 'container', color: RUST, height: 4.8 },
+};
+for (const m of MAPS) {
+  const spec = LAYOUTS[m.id];
+  if (!spec) continue;
+  const look = LOOK[m.id];
+  const height = look.height || 5;
+  const L = buildLayout(spec, { ...look, height });
+  Object.assign(m, { size: 80, wallHeight: spec.open ? 8 : height, boxes: L.boxes, spawns: L.spawns, teamSpawns: L.teamSpawns,
+    sites: L.sites, pickups: L.pickups, props: L.props, callouts: L.callouts, grid: L.grid, interiors: L.interiors, reserved: L.reserved });
+  m.env = { ...m.env, signs: [], lamps: spec.open ? m.env.lamps : [] };
+}
+
 export const mapById = (id) => MAPS.find((m) => m.id === id) || MAPS[0];
 
 // Defaults for older code (the server uses the first map's spawns).
