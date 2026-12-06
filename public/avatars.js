@@ -5,6 +5,8 @@
 // To add an avatar: add an entry to AVATARS and a look in LOOKS (and, for a new head type, a case in buildHead).
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
 export const AVATARS = [
   { id: 'kaze', name: 'Kaze', color: 0x00e5ff, tag: 'Silent blade. Quiet steps.' },
@@ -24,13 +26,13 @@ const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t 
 
 // ------------------------------------------------------------------ looks
 const LOOKS = {
-  kaze:   { head: 'ninja',   skin: 0xf0cdb4, suit: 0x1c202c, vest: 0x2a3042, pants: 0x1a1d28, boots: 0x121318, gloves: 0x121318, hair: 0xdfe4f0, cloth: 0xd8263a, bulk: 1.0 },
-  mango:  { head: 'helmet',  skin: 0xd9a47a, suit: 0x3b3f2c, vest: 0x56593f, pants: 0x34382a, boots: 0x1a1a14, gloves: 0x23231a, cloth: 0xffb020, bulk: 1.16, pads: true },
-  glitch: { head: 'visor',   skin: 0xdadee6, suit: 0xc9ced8, vest: 0x39404f, pants: 0x2c313d, boots: 0x15171c, gloves: 0x23262d, cloth: 0x7cff4f, bulk: 1.0, pack: true },
-  nyx:    { head: 'hood',    skin: 0xf0c8b8, suit: 0x2b1f45, vest: 0x1d1530, pants: 0x161222, boots: 0x100d18, gloves: 0x100d18, cloth: 0xff2bd6, bulk: 0.96 },
-  gull:   { head: 'riot',    skin: 0xe2b896, suit: 0x1d2a44, vest: 0x26385e, pants: 0x18233a, boots: 0x0e121c, gloves: 0x0e121c, cloth: 0xb08cff, bulk: 1.08, pads: true },
-  oni:    { head: 'oni',     skin: 0xc2282f, suit: 0x15151c, vest: 0x2a1a22, pants: 0x14141a, boots: 0x0c0c10, gloves: 0x0c0c10, hair: 0xf2f2f6, cloth: 0xc02030, bulk: 1.04, pads: true },
-  fox:    { head: 'goggles', skin: 0xf0c4a8, suit: 0x1f6f78, vest: 0x2f3a46, pants: 0x262d38, boots: 0x14161a, gloves: 0x14161a, hair: 0xd9621e, cloth: 0xf6c23a, bulk: 0.94 },
+  kaze:   { head: 'ninja',   skin: 0xf0cdb4, suit: 0x1c202c, vest: 0x2a3042, pants: 0x1a1d28, boots: 0x121318, gloves: 0x121318, hair: 0xdfe4f0, cloth: 0xd8263a, bulk: 1.0, body: 'male' },
+  mango:  { head: 'helmet',  skin: 0xd9a47a, suit: 0x3b3f2c, vest: 0x56593f, pants: 0x34382a, boots: 0x1a1a14, gloves: 0x23231a, cloth: 0xffb020, bulk: 1.16, pads: true, body: 'male' },
+  glitch: { head: 'visor',   skin: 0xdadee6, suit: 0xc9ced8, vest: 0x39404f, pants: 0x2c313d, boots: 0x15171c, gloves: 0x23262d, cloth: 0x7cff4f, bulk: 1.0, pack: true, body: 'female' },
+  nyx:    { head: 'hood',    skin: 0xf0c8b8, suit: 0x2b1f45, vest: 0x1d1530, pants: 0x161222, boots: 0x100d18, gloves: 0x100d18, cloth: 0xff2bd6, bulk: 0.96, body: 'female' },
+  gull:   { head: 'riot',    skin: 0xe2b896, suit: 0x1d2a44, vest: 0x26385e, pants: 0x18233a, boots: 0x0e121c, gloves: 0x0e121c, cloth: 0xb08cff, bulk: 1.08, pads: true, body: 'male', beard: true, hairColor: 0x3a2a20 },
+  oni:    { head: 'oni',     skin: 0xc2282f, suit: 0x15151c, vest: 0x2a1a22, pants: 0x14141a, boots: 0x0c0c10, gloves: 0x0c0c10, hair: 0xf2f2f6, cloth: 0xc02030, bulk: 1.04, pads: true, body: 'male' },
+  fox:    { head: 'goggles', skin: 0xf0c4a8, suit: 0x1f6f78, vest: 0x2f3a46, pants: 0x262d38, boots: 0x14161a, gloves: 0x14161a, hair: 0xd9621e, cloth: 0xf6c23a, bulk: 0.94, body: 'female', hairStyle: 'buns', hairColor: 0xd9621e },
 };
 
 // ------------------------------------------------------------------ materials
@@ -131,6 +133,13 @@ function buildGun(id, color, kit) {
     add(rbox(0.045, 0.06, 0.26), dark, 0, 0.02, -0.07); add(rbox(0.04, 0.045, 0.1), steel, 0, 0.01, -0.22);
     add(rbox(0.036, 0.11, 0.05), poly, 0, -0.045, 0.05, -0.2); add(rbox(0.006, 0.012, 0.18), strip.clone(), 0.024, 0.025, -0.07);
     grip = [0, -0.06, 0.05]; fore = [0.02, -0.08, 0.04]; muzzle = -0.28;
+  } else if (id === 'bow') { // held upright: the right hand draws the string, the left holds the riser
+    const lit = glow(color, 1.8);
+    add(rbox(0.03, 0.16, 0.04), dark, 0, 0, -0.4);
+    add(rbox(0.022, 0.38, 0.03), poly, 0, 0.235, -0.32, 0.45); add(rbox(0.022, 0.38, 0.03), poly, 0, -0.235, -0.32, -0.45);
+    add(rbox(0.004, 0.47, 0.004), lit.clone(), 0, 0.2, -0.12, -0.54); add(rbox(0.004, 0.47, 0.004), lit.clone(), 0, -0.2, -0.12, 0.54);
+    tube(0.006, 0.56, 0, 0, -0.28, lit.clone());
+    grip = [0, 0, 0.0]; fore = [0, -0.01, -0.4]; muzzle = -0.56;
   } else { // knife
     add(rbox(0.026, 0.026, 0.11), mat(0x15151a, { rough: 0.8 }), 0, 0, 0.0); add(rbox(0.07, 0.014, 0.014), dark, 0, 0, -0.07);
     const blade = add(rbox(0.012, 0.03, 0.26), glow(color, 1.6), 0, 0.0, -0.21); blade.scale.set(1, 1, 1);
@@ -142,19 +151,21 @@ function buildGun(id, color, kit) {
 const HOLD = {
   rifle: { p: [0.07, 0.40, -0.14], yaw: 0.06 }, smg: { p: [0.07, 0.40, -0.14], yaw: 0.06 }, burst: { p: [0.07, 0.40, -0.14], yaw: 0.06 },
   shotgun: { p: [0.08, 0.38, -0.13], yaw: 0.05 }, sniper: { p: [0.08, 0.40, -0.11], yaw: 0.04 },
+  bow: { p: [0.09, 0.42, -0.08], yaw: 0.08 },
   pistol: { p: [0.06, 0.44, -0.26], yaw: 0.03 }, cannon: { p: [0.06, 0.44, -0.27], yaw: 0.03 }, knife: { p: [0.2, 0.28, -0.22], yaw: -0.2 },
 };
 
 // ------------------------------------------------------------------ heads
-function buildHead(kind, look, kit, accent, parts) {
+function buildHead(kind, look, kit, accent, parts, real = false) { // real: there is a modelled head underneath
   const { mat, glow } = kit;
   const head = parts.head;
   const skin = mat(look.skin, { rough: 0.65 });
   const face = put(head, sph(0.105), skin, { scale: [0.92, 1.08, 1.0], outline: true, shadow: true });
   const eyeY = 0.015;
-  const eyes = () => { for (const s of [-1, 1]) put(head, sph(0.013), mat(0x111114, { rough: 0.3 }), { pos: [s * 0.04, eyeY, -0.098] }); };
+  const eyes = () => { if (real) return; for (const s of [-1, 1]) put(head, sph(0.013), mat(0x111114, { rough: 0.3 }), { pos: [s * 0.04, eyeY, -0.098] }); };
   const dark = mat(0x16171d, { rough: 0.55, metal: 0.4 });
   const extra = {};
+  if (real && (kind === 'riot' || kind === 'goggles')) face.visible = false; // these show the real face
   if (kind === 'ninja') { // black hood and mask, eye slit that glows, silver hair tuft, red cloth tails
     face.material = mat(0x14161e, { rough: 0.8 });
     put(head, rbox(0.17, 0.035, 0.03), glow(accent, 2.4), { pos: [0, 0.022, -0.1], outline: false });
@@ -202,14 +213,14 @@ function buildHead(kind, look, kit, accent, parts) {
     put(head, sph(0.014), glow(accent, 2.6), { pos: [0, 0.09, -0.1] });
     for (let i = 0; i < 6; i++) aim(put(head, cone(0.035, 0.22), mat(look.hair, { rough: 0.8 }), { pos: [(i - 2.5) * 0.04, 0.05, 0.1], outline: false }), [(i - 2.5) * 0.18, 0.1, 1]);
   } else if (kind === 'goggles') { // ginger hair and ponytail, goggles on the forehead, teal neck gaiter
-    put(head, sph(0.115, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), mat(look.hair, { rough: 0.8 }), { pos: [0, 0.035, 0.01], outline: true });
+    if (!real) put(head, sph(0.115, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), mat(look.hair, { rough: 0.8 }), { pos: [0, 0.035, 0.01], outline: true });
     for (const s of [-1, 1]) {
       put(head, cyl(0.036, 0.036, 0.03, 12), dark, { pos: [s * 0.05, 0.07, -0.095], rot: [Math.PI / 2 - 0.15, 0, 0] });
       put(head, cyl(0.028, 0.028, 0.012, 12), glow(accent, 1.6), { pos: [s * 0.05, 0.07, -0.113], rot: [Math.PI / 2 - 0.15, 0, 0] });
     }
     put(head, rbox(0.22, 0.02, 0.02), dark, { pos: [0, 0.07, -0.05], rot: [0, 0, 0] });
-    extra.pony = aim(put(head, cone(0.05, 0.26), mat(look.hair, { rough: 0.8 }), { pos: [0, 0.02, 0.2], outline: true }), [0, -0.5, 1]);
-    put(head, rbox(0.17, 0.05, 0.08), mat(look.suit, { rough: 0.9 }), { pos: [0, -0.065, -0.07] });
+    if (!real) extra.pony = aim(put(head, cone(0.05, 0.26), mat(look.hair, { rough: 0.8 }), { pos: [0, 0.02, 0.2], outline: true }), [0, -0.5, 1]);
+    if (!real) put(head, rbox(0.17, 0.05, 0.08), mat(look.suit, { rough: 0.9 }), { pos: [0, -0.065, -0.07] });
     eyes();
   }
   return extra;
@@ -262,7 +273,7 @@ function seg(mesh, from, to) {
   mesh.scale.y = len;
 }
 
-export function buildAvatar(id, accent) {
+function buildProcedural(id, accent) {
   const look = LOOKS[id] || LOOKS.kaze;
   const kit = materialKit(accent);
   const { mat, glow } = kit;
@@ -453,7 +464,347 @@ export function buildAvatar(id, accent) {
     kick() { kick = 1; },
     setWeapon,
     die() { if (dying) return; dying = true; dieT = 0; group.visible = true; },
-    revive() { shadow.material.opacity = 1; dying = false; dieT = 0; group.visible = true; body.position.set(0, 0, 0); body.rotation.set(0, 0, 0); firstFrame = true; },
+    revive() { gait = 0; legYaw = 0; shadow.material.opacity = 1; dying = false; dieT = 0; group.visible = true; body.position.set(0, 0, 0); body.rotation.set(0, 0, 0); firstFrame = true; },
     get dying() { return dying; },
   };
+}
+
+// ------------------------------------------------------------------ rigged operators
+// Real skinned bodies and motion-captured style animation from Quaternius's "Universal Base Characters" and
+// "Universal Animation Library" (both CC0, quaternius.itch.io). The body is repainted per operator (suit, trousers,
+// boots, gloves), the old head gear and plate carrier are bolted onto its bones, and the hands are placed on the gun
+// with two-bone IK after the animation has run. If the files fail to load, the block-built operators are used.
+const BODY_FILES = ['male', 'female'];
+const HAIR_FILES = ['hair_buzzed', 'hair_buzzedf', 'hair_long', 'hair_buns', 'hair_parted', 'hair_beard'];
+const CLIPS = { idle: 'Idle_Loop', walk: 'Walk_Loop', jog: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop', crouchIdle: 'Crouch_Idle_Loop', crouchFwd: 'Crouch_Fwd_Loop', death: 'Death01' };
+// Measured from the clips: metres covered by one full cycle, and where in the cycle the left foot is furthest forward
+// (so the clips can be lined up with each other before they are blended).
+const STRIDE = { walk: 1.55, jog: 6.0, sprint: 6.4, crouchFwd: 1.9 };
+const PHASE0 = { walk: 0, jog: -0.05, sprint: -0.15, crouchFwd: 0 };
+const GAIT = [0, 1.3, 6.5, 9.5]; // speeds (m/s) at which idle, walk, jog and sprint are each shown on their own
+const REGION = [[/^(Head|neck)/, null], [/^(hand|index|middle|pinky|ring|thumb)/, 3], [/^(foot|ball)/, 2], [/^(pelvis|thigh|calf)/, 1], [/./, 0]];
+
+const _fitP = new THREE.Vector3();
+async function loadRig() {
+  const loader = new GLTFLoader();
+  const get = (n) => loader.loadAsync('./models/chars/' + n);
+  const [anims, ...rest] = await Promise.all([get('anims.glb'), ...BODY_FILES.map((n) => get(n + '.gltf')), ...HAIR_FILES.map((n) => get(n + '.gltf'))]);
+  const clips = {};
+  for (const [k, name] of Object.entries(CLIPS)) { clips[k] = anims.animations.find((c) => c.name === name); if (!clips[k]) throw new Error('clip ' + name); }
+  const animPelvis = anims.scene.getObjectByName('pelvis').position.length();
+  const bodies = {};
+  BODY_FILES.forEach((n, i) => {
+    const scene = rest[i].scene;
+    let mesh = null, brows = null, eyes = null;
+    scene.traverse((o) => { if (!o.isSkinnedMesh) return; const m = o.material.name; if (/Hair/.test(m)) brows = o; else if (/Eyes/.test(m)) eyes = o; else mesh = o; });
+    // which part of the outfit each vertex belongs to (from the bone that moves it most)
+    const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, region = new Float32Array(si.count * 4);
+    for (let v = 0; v < si.count; v++) {
+      let best = 0, bw = -1;
+      for (let k = 0; k < 4; k++) { const w = sw.getComponent(v, k); if (w > bw) { bw = w; best = si.getComponent(v, k); } }
+      const name = mesh.skeleton.bones[best].name, r = REGION.find(([re]) => re.test(name))[1];
+      if (r !== null) region[v * 4 + r] = 1;
+    }
+    g.setAttribute('region', new THREE.BufferAttribute(region, 4));
+    // sizes of the head, chest, waist, shin and foot (in the model's own space), so the gear fits either body
+    const fit = {}, pos = g.attributes.position;
+    const PARTS = { head: /^Head/, chest: /^spine_0[23]/, waist: /^(spine_01|pelvis)/, shin: /^calf_l/, foot: /^(foot|ball)_l/ };
+    for (const key of Object.keys(PARTS)) fit[key] = new THREE.Box3();
+    for (let v = 0; v < si.count; v++) {
+      let best = 0, bw = -1;
+      for (let k = 0; k < 4; k++) { const w = sw.getComponent(v, k); if (w > bw) { bw = w; best = si.getComponent(v, k); } }
+      const name = mesh.skeleton.bones[best].name;
+      for (const [key, re] of Object.entries(PARTS)) if (re.test(name)) fit[key].expandByPoint(_fitP.fromBufferAttribute(pos, v));
+    }
+    mesh.material.map.anisotropy = 4;
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(mesh);
+    const k = scene.getObjectByName('pelvis').position.length() / animPelvis;
+    const scaled = {};
+    for (const [key, clip] of Object.entries(clips)) { // hips travel scaled to this body's leg length
+      const c = clip.clone();
+      for (const t of c.tracks) if (t.name.endsWith('.position')) t.values = t.values.map((x) => x * k);
+      scaled[key] = c;
+    }
+    bodies[n] = { scene, fit, height: box.max.y, clips: scaled, meshName: mesh.name, browsName: brows?.name, eyesName: eyes?.name, map: mesh.material.map, normalMap: mesh.material.normalMap };
+  });
+  const hair = {};
+  HAIR_FILES.forEach((n, i) => {
+    const scene = rest[BODY_FILES.length + i].scene; scene.updateMatrixWorld(true);
+    let m = null; scene.traverse((o) => { if (o.isSkinnedMesh) m = o; });
+    const hi = m.skeleton.bones.findIndex((b) => b.name === 'Head');
+    // the hair only follows the head, so it becomes a plain mesh fixed to the head bone
+    hair[n] = { geometry: m.geometry, map: m.material.map, local: m.skeleton.boneInverses[hi].clone().multiply(m.bindMatrix) };
+  });
+  return { bodies, hair };
+}
+let RIG = null;
+try { RIG = await loadRig(); } catch (e) { console.warn('Rigged operators unavailable, using the built-in ones:', e); }
+
+const _p0 = new THREE.Vector3(), _p1 = new THREE.Vector3(), _cur = new THREE.Vector3(), _des = new THREE.Vector3();
+const _dq = new THREE.Quaternion(), _wq = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _yq = new THREE.Quaternion();
+// Turn a bone (in world space) so that its child points at target.
+function aimBone(bone, child, target) {
+  bone.getWorldPosition(_p0); child.getWorldPosition(_p1);
+  _cur.copy(_p1).sub(_p0).normalize(); _des.copy(target).sub(_p0).normalize();
+  _dq.setFromUnitVectors(_cur, _des);
+  bone.getWorldQuaternion(_wq).premultiply(_dq);
+  bone.parent.getWorldQuaternion(_pq);
+  bone.quaternion.copy(_pq.invert().multiply(_wq));
+  bone.updateWorldMatrix(false, true);
+}
+function turnBone(bone, angle) { // turn a bone about the world's up axis
+  bone.getWorldQuaternion(_wq).premultiply(_yq.setFromAxisAngle(UP, angle));
+  bone.parent.getWorldQuaternion(_pq);
+  bone.quaternion.copy(_pq.invert().multiply(_wq));
+  bone.updateWorldMatrix(false, true);
+}
+
+const HAIR_FOR = { ninja: null, helmet: null, visor: null, hood: null, riot: 'hair_buzzed', oni: null, goggles: 'hair_buns' };
+function bodyMaterial(B, look, kit, accent) {
+  const m = new THREE.MeshStandardMaterial({ map: B.map, normalMap: B.normalMap, roughness: 0.78, metalness: 0.02, color: new THREE.Color(look.skin).lerp(new THREE.Color(0xffffff), 0.55) });
+  const cols = [look.suit, look.pants, look.boots, look.gloves].map((c) => new THREE.Color(c));
+  const uRim = { value: hdr(accent, 0.3) };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uFlash: kit.uFlash, uRim, uSuit: { value: cols[0] }, uPants: { value: cols[1] }, uBoots: { value: cols[2] }, uGloves: { value: cols[3] } });
+    sh.vertexShader = 'attribute vec4 region;\nvarying vec4 vRegion;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRegion = region;');
+    sh.fragmentShader = 'uniform float uFlash;\nuniform vec3 uRim, uSuit, uPants, uBoots, uGloves;\nvarying vec4 vRegion;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+  float opShade = 0.8 + 0.5 * dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)); // keep a little of the painted shading
+  diffuseColor.rgb = mix(diffuseColor.rgb, uSuit * opShade, vRegion.x);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uPants * opShade, vRegion.y);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uBoots * opShade, vRegion.z);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uGloves * opShade, vRegion.w);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  totalEmissiveRadiance += uRim * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0) + vec3(uFlash);`);
+  };
+  m.customProgramCacheKey = () => 'op-body-v1';
+  return m;
+}
+
+function buildRigged(id, accent) {
+  const look = LOOKS[id] || LOOKS.kaze;
+  const B = RIG.bodies[look.body] || RIG.bodies.male;
+  const kit = materialKit(accent);
+  const { mat, glow } = kit;
+  const group = new THREE.Group();
+  const model = cloneSkinned(B.scene);
+  model.rotation.y = Math.PI; // the pack's characters face +z, ours face -z
+  group.add(model);
+  group.updateMatrixWorld(true);
+  const bone = (n) => model.getObjectByName(n);
+  const body = model.getObjectByName(B.meshName), brows = B.browsName && model.getObjectByName(B.browsName);
+  body.material = bodyMaterial(B, look, kit, accent);
+  body.castShadow = true;
+  model.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; });
+  const hairMat = (map) => new THREE.MeshStandardMaterial({ map, color: look.hairColor ?? look.hair ?? 0x2a2018, roughness: 0.85, side: THREE.DoubleSide });
+  if (brows) brows.material = hairMat(brows.material.map);
+
+  // ---- gear, built in the operator's own space (forward -z) and then fixed to the bones at their bind pose
+  const bulk = 1 + (look.bulk - 1) * 0.7, F = B.fit;
+  const gear = new THREE.Group(); group.add(gear);
+  const bones = body.skeleton.bones, toModel = new THREE.Matrix4().makeRotationY(-Math.PI), _m = new THREE.Matrix4();
+  const fix = (boneName, obj) => { // obj sits directly in gear (operator space); move it under the bone without changing where it is
+    const i = bones.findIndex((x) => x.name === boneName);
+    obj.updateMatrix();
+    _m.copy(body.skeleton.boneInverses[i]).multiply(body.bindMatrix).multiply(toModel).multiply(obj.matrix);
+    bones[i].add(obj);
+    _m.decompose(obj.position, obj.quaternion, obj.scale);
+    return obj;
+  };
+  const on = (boneName, g, material, opts) => fix(boneName, put(gear, g, material, opts));
+  const vestM = mat(look.vest, { rough: 0.6, metal: 0.2 }), darkM = mat(0x1a1c22, { rough: 0.6, metal: 0.3 }), patch = glow(accent, 2.4), bootM = mat(look.boots, { rough: 0.55, metal: 0.1 });
+  // model space -> ours: x and z change sign
+  const cHW = F.chest.max.x, cFront = -F.chest.max.z, cBack = -F.chest.min.z, cY = (F.chest.min.y + F.chest.max.y) / 2 - 0.02;
+  const wHW = F.waist.max.x, wFront = -F.waist.max.z, wBack = -F.waist.min.z, wTop = F.waist.max.y;
+  on('spine_03', rbox(cHW * 2 + 0.02, 0.3, cBack - cFront + 0.05, 0.05), vestM, { pos: [0, cY, (cFront + cBack) / 2], shadow: true });
+  for (const x of [-0.1, 0, 0.1]) on('spine_02', rbox(0.075, 0.09, 0.05, 0.015), darkM, { pos: [x, wTop - 0.02, wFront - 0.03] });
+  on('spine_03', rbox(0.14, 0.05, 0.012, 0.006), patch, { pos: [0, cY + 0.07, cFront - 0.031] });
+  on('pelvis', rbox(wHW * 2 + 0.03, 0.05, wBack - wFront + 0.03, 0.015), darkM, { pos: [0, wTop - 0.17, (wFront + wBack) / 2] });
+  on('pelvis', rbox(0.07, 0.12, 0.08, 0.015), darkM, { pos: [wHW + 0.035, wTop - 0.23, 0] });
+  if (look.pack) on('spine_03', rbox(0.27, 0.32, 0.13, 0.03), darkM, { pos: [0, cY, cBack + 0.08], shadow: true });
+  else on('spine_03', rbox(0.22, 0.22, 0.08, 0.03), darkM, { pos: [0, cY + 0.02, cBack + 0.055] });
+  for (const s of [-1, 1]) {
+    const sd = s < 0 ? '_l' : '_r'; // the model's left side is at -x once it has been turned to face -z
+    on('spine_03', rbox(0.05, 0.012, 0.09, 0.005), patch, { pos: [s * (cHW - 0.06), cY + 0.156, (cFront + cBack) / 2] }); // shoulder strap marker
+    if (look.pads) {
+      on('clavicle' + sd, sph(0.085, 12, 8), vestM, { pos: [s * (cHW + 0.01), F.chest.max.y - 0.02, 0.01], scale: [1.15, 0.7, 1.2] });
+      on('calf' + sd, rbox(0.1, 0.11, 0.05, 0.02), vestM, { pos: [s * (F.shin.min.x + F.shin.max.x) / 2, F.shin.max.y - 0.06, -F.shin.max.z] });
+    }
+    // boots over the bare feet
+    const fx = s * (F.foot.min.x + F.foot.max.x) / 2;
+    on('foot' + sd, rbox(0.115, 0.1, F.foot.max.z - F.foot.min.z + 0.02, 0.035), bootM, { pos: [fx, 0.05, -(F.foot.min.z + F.foot.max.z) / 2], shadow: true });
+    on('calf' + sd, rbox(0.105, 0.16, 0.115, 0.03), bootM, { pos: [fx - s * 0.005, 0.17, -F.foot.min.z - 0.075] });
+  }
+  // head gear from the block-built operators, around the real head
+  const headG = new THREE.Group(), hc = F.head.getCenter(new THREE.Vector3());
+  headG.position.set(-hc.x, hc.y, -hc.z - 0.006); headG.scale.setScalar(1.13 * (F.head.max.y - F.head.min.y) / 0.23);
+  gear.add(headG);
+  const extra = buildHead(look.head, look, kit, accent, { head: headG }, true);
+  fix('Head', headG);
+  const hairName = look.hairStyle ? 'hair_' + look.hairStyle : HAIR_FOR[look.head];
+  const headBone = bone('Head');
+  const addHair = (n) => { const h = RIG.hair[n]; const m = new THREE.Mesh(h.geometry, hairMat(h.map)); m.matrixAutoUpdate = false; m.matrix.copy(h.local); headBone.add(m); };
+  if (hairName && RIG.hair[hairName]) addHair(hairName);
+  if (look.beard) addHair('hair_beard');
+  if (id === 'kaze') on('neck_01', rbox(0.2, 0.06, 0.2, 0.02), mat(0xd8263a, { rough: 0.8 }), { pos: [0, F.head.min.y - 0.02, 0.02] });
+  if (id === 'oni') {
+    on('pelvis', rbox(wHW * 2 + 0.05, 0.05, wBack - wFront + 0.05, 0.012), mat(0xc02030, { rough: 0.7 }), { pos: [0, wTop - 0.12, (wFront + wBack) / 2] });
+    const k = new THREE.Group(); k.position.set(0, cY, cBack + 0.11); k.rotation.z = 0.7; gear.add(k);
+    put(k, rbox(0.022, 0.8, 0.01, 0.004), mat(0xc8ccd6, { rough: 0.25, metal: 0.9 }), {});
+    put(k, rbox(0.03, 0.2, 0.024, 0.008), darkM, { pos: [0, -0.48, 0] });
+    fix('spine_03', k);
+  }
+  model.scale.set(bulk, 1, bulk);
+
+  // fingers: the clips do not move them, so curl them once around the grips
+  for (const side of ['l', 'r']) for (const f of ['index', 'middle', 'ring', 'pinky']) for (const j of ['01', '02', '03']) {
+    const b = bone(f + '_' + j + '_' + side); if (b) b.rotateZ(j === '01' ? -0.75 : -0.9);
+  }
+
+  // ---- weapon and the bones the hands use
+  let gun = null, gunId = 'rifle', gunColor = accent;
+  const gunHolder = new THREE.Group();
+  group.add(gunHolder);
+  function setWeapon(wid, color) {
+    gunId = HOLD[wid] ? wid : 'rifle';
+    gunColor = color ?? accent;
+    if (gun) gunHolder.remove(gun.group);
+    gun = buildGun(gunId, gunColor, kit);
+    gunHolder.add(gun.group);
+  }
+  setWeapon('rifle', accent);
+  const chest = bone('spine_03'), spineBones = [bone('spine_01'), bone('spine_02'), bone('spine_03')];
+  const arms = ['l', 'r'].map((s) => { // index 0 = our left hand (support), 1 = our right hand (trigger)
+    const up = bone('upperarm_' + s), lo = bone('lowerarm_' + s), hand = bone('hand_' + s);
+    return { up, lo, hand, l1: lo.position.length(), l2: hand.position.length() };
+  });
+  // which of the model's arms is on our left? (after the half turn the names may be swapped)
+  arms[0].up.getWorldPosition(_p0); group.worldToLocal(_p0);
+  if (_p0.x > 0) arms.reverse();
+  chest.getWorldPosition(_p0); group.worldToLocal(_p0);
+  const chestRest = _p0.clone();
+
+  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+  const hitBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.75, 4, 8), hitMat);
+  hitBody.position.y = 0.72;
+  const hitHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), hitMat);
+  hitHead.position.y = 1.6;
+  hitBody.userData.part = 'body';
+  hitHead.userData.part = 'head';
+  group.add(hitBody, hitHead);
+  const shadow = blobShadow();
+  group.add(shadow);
+
+  // ---- animation
+  const mixer = new THREE.AnimationMixer(model);
+  const act = {};
+  for (const [k, clip] of Object.entries(B.clips)) { const a = mixer.clipAction(clip); a.play(); a.setEffectiveWeight(0); a.setEffectiveTimeScale(0); act[k] = a; }
+  const setW = (k, w) => act[k].setEffectiveWeight(w);
+  const setT = (k, ph) => { const d = act[k].getClip().duration; act[k].time = (((ph % 1) + 1) % 1) * d; };
+  let t = Math.random() * 10, phase = Math.random(), kick = 0, flash = false, hitT = 0, crouchAmt = 0, sprintAmt = 0, dying = false, dieT = 0, legYaw = 0, gait = 0;
+  const last = new THREE.Vector3(NaN, 0, 0);
+  let vx = 0, vz = 0, firstFrame = true;
+  const tmpSh = new THREE.Vector3(), tmpHand = new THREE.Vector3(), tmpEl = new THREE.Vector3();
+  const poleLeft = new THREE.Vector3(-0.6, -0.8, 0.5), poleRight = new THREE.Vector3(0.6, -0.8, 0.5);
+  const wristR = new THREE.Vector3(0.015, -0.03, 0.075), wristL = new THREE.Vector3(-0.035, -0.05, 0.04);
+  const tri = (x, a, b, c) => clamp(x <= b ? (x - a) / (b - a) : (c - x) / (c - b), 0, 1);
+
+  function animate(dt, speedIn = 0, crouching = false) {
+    dt = Math.min(dt, 0.05);
+    t += dt;
+    if (Number.isNaN(last.x) || firstFrame) { last.copy(group.position); firstFrame = false; }
+    const dx = (group.position.x - last.x) / Math.max(dt, 1e-4), dz = (group.position.z - last.z) / Math.max(dt, 1e-4);
+    last.copy(group.position);
+    const yaw = group.rotation.y, cs = Math.cos(yaw), sn = Math.sin(yaw);
+    const lvx = dx * cs - dz * sn, lvz = dx * sn + dz * cs; // right, back (in body space)
+    const k = 1 - Math.exp(-12 * dt);
+    vx += (clamp(lvx, -9, 9) - vx) * k; vz += (clamp(lvz, -9, 9) - vz) * k;
+    const speed = Math.hypot(vx, vz);
+    group.updateWorldMatrix(true, false);
+
+    if (dying) { // play the fall once, then lie there
+      dieT += dt;
+      for (const key of Object.keys(act)) setW(key, key === 'death' ? 1 : 0);
+      const d = act.death.getClip().duration;
+      act.death.time = Math.min(dieT * 1.35, d - 0.02);
+      mixer.update(0);
+      shadow.material.opacity = 1 - sstep(0, 0.8, dieT) * 0.6;
+      if (dieT > 3.2) group.visible = false;
+      return;
+    }
+
+    crouchAmt += ((crouching ? 1 : 0) - crouchAmt) * (1 - Math.exp(-10 * dt));
+    gait += (speed - gait) * (1 - Math.exp(-7 * dt)); // a calmer copy of the speed, so the blend never pops
+    const sprinting = gait > 8.6 && !crouching;
+    sprintAmt += ((sprinting ? 1 : 0) - sprintAmt) * (1 - Math.exp(-6 * dt));
+    // The legs line up with the direction of travel, give or take half a turn: running backwards or changing strafe
+    // side plays the same cycle the other way instead of spinning the hips round. The hips turn at most 60 degrees.
+    if (speed > 0.6) {
+      let want = Math.atan2(vx, -vz);
+      if (want > Math.PI / 2) want -= Math.PI; else if (want < -Math.PI / 2) want += Math.PI;
+      let d = want - legYaw;
+      if (d > Math.PI / 2) d -= Math.PI; else if (d < -Math.PI / 2) d += Math.PI;
+      legYaw += d * (1 - Math.exp(-9 * dt));
+      if (legYaw > Math.PI / 2) legYaw -= Math.PI; else if (legYaw < -Math.PI / 2) legYaw += Math.PI;
+    } else legYaw += (0 - legYaw) * (1 - Math.exp(-5 * dt));
+    const hipYaw = clamp(legYaw, -1.05, 1.05);
+    const along = vx * Math.sin(hipYaw) - vz * Math.cos(hipYaw); // speed along the way the legs point (negative = backwards)
+    // blend: idle - walk - jog - sprint by speed, and the crouched pair
+    const wIdle = clamp(1 - gait / GAIT[1], 0, 1), wWalk = tri(gait, GAIT[0], GAIT[1], GAIT[2]), wJog = tri(gait, GAIT[1], GAIT[2], GAIT[3]), wSprint = clamp((gait - GAIT[2]) / (GAIT[3] - GAIT[2]), 0, 1);
+    const sum = wIdle + wWalk + wJog + wSprint || 1, st = (1 - crouchAmt) / sum;
+    const cMove = clamp(gait / 1.0, 0, 1);
+    setW('idle', wIdle * st); setW('walk', wWalk * st); setW('jog', wJog * st); setW('sprint', wSprint * st);
+    setW('crouchIdle', crouchAmt * (1 - cMove)); setW('crouchFwd', crouchAmt * cMove); setW('death', 0);
+    // steps per second: from the stride of the clips in use, but never frantic (the feet slide a little instead)
+    const wMove = Math.max(1e-3, wWalk + wJog + wSprint);
+    const stride = Math.max(1, (wWalk * STRIDE.walk + wJog * STRIDE.jog + wSprint * STRIDE.sprint) / wMove);
+    const natural = Math.max(0.75, (wWalk / 1.33 + wJog / 0.93 + wSprint / 0.67) / wMove);
+    const cadStand = Math.sign(along) * Math.min(Math.abs(along) / stride, natural * 1.25);
+    const cadCrouch = Math.sign(along) * Math.min(Math.abs(along) / STRIDE.crouchFwd, 0.95);
+    phase += (cadStand * (1 - crouchAmt) + cadCrouch * crouchAmt) * dt;
+    for (const key of ['walk', 'jog', 'sprint', 'crouchFwd']) setT(key, phase + PHASE0[key]);
+    setT('idle', t / act.idle.getClip().duration); setT('crouchIdle', t / act.crouchIdle.getClip().duration);
+    model.rotation.y = Math.PI - hipYaw;
+    mixer.update(0);
+    // the chest keeps facing where the operator aims: the twist is shared by the three spine bones
+    if (Math.abs(hipYaw) > 0.01) for (const sb of spineBones) turnBone(sb, hipYaw / 3);
+
+    // gun: carried in front of the chest (so it follows the body's bob and crouch), lowered when sprinting, kicks when firing
+    hitT = Math.max(0, hitT - dt * 4);
+    kick = Math.max(0, kick - dt * 9);
+    const hold = HOLD[gunId];
+    chest.getWorldPosition(_p0); group.worldToLocal(_p0);
+    const cx = _p0.x * 0.8, cy = _p0.y - chestRest.y, cz = _p0.z - chestRest.z;
+    gunHolder.position.set(hold.p[0] + 0.06 + cx, hold.p[1] + 0.85 + cy - sprintAmt * 0.13 - hitT * 0.03, hold.p[2] - 0.02 + cz + kick * 0.05 + sprintAmt * 0.06);
+    gunHolder.rotation.set(-sprintAmt * 0.55 + kick * 0.08 + Math.sin(t * 1.8) * 0.004, hold.yaw + sprintAmt * 0.35, 0);
+    gunHolder.updateMatrix();
+    for (let i = 0; i < 2; i++) {
+      const A = arms[i];
+      A.up.getWorldPosition(tmpSh); group.worldToLocal(tmpSh);
+      if (i === 0 && gun.hands === 1) tmpHand.set(-0.22, chestRest.y - 0.25 + cy, -0.1);
+      else tmpHand.copy(i ? gun.grip : gun.fore).add(i ? wristR : wristL).applyMatrix4(gunHolder.matrix); // the wrist sits just behind / under the grip
+      ik(tmpSh, tmpHand, A.l1, A.l2, i ? poleRight : poleLeft, tmpEl);
+      aimBone(A.up, A.lo, group.localToWorld(tmpEl));
+      aimBone(A.lo, A.hand, group.localToWorld(tmpHand));
+    }
+    if (extra.tails) extra.tails.forEach((m, i) => { m.rotation.x = -0.2 - clamp(speed / 6, 0, 1) * 0.45 + Math.sin(t * 8 + i * 1.7) * 0.15; m.rotation.y = Math.sin(t * 5 + i) * 0.12; });
+    if (extra.led) extra.led.scale.setScalar(0.8 + Math.sin(t * 5) * 0.3);
+  }
+
+  return {
+    group, hitBody, hitHead, gunMesh: gunHolder, gunStrip: { scale: { x: 1 }, material: { color: { set() { return { multiplyScalar() {} }; } } } },
+    animate,
+    setFlash(on) { if (on && !flash) hitT = 1; flash = on; kit.uFlash.value = on ? 0.5 : 0; },
+    kick() { kick = 1; },
+    setWeapon,
+    die() { if (dying) return; dying = true; dieT = 0; group.visible = true; gunHolder.visible = false; },
+    revive() { shadow.material.opacity = 1; dying = false; dieT = 0; group.visible = true; gunHolder.visible = true; firstFrame = true; },
+    get dying() { return dying; },
+  };
+}
+
+export function buildAvatar(id, accent) {
+  if (RIG) { try { return buildRigged(id, accent); } catch (e) { console.warn('rigged operator failed', e); RIG = null; } }
+  return buildProcedural(id, accent);
 }

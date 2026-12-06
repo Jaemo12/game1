@@ -245,6 +245,8 @@
     .avatars img { width: 100%; aspect-ratio: 5 / 6; object-fit: cover; display: block; }
     .avatars span { font-size: 11px; font-weight: 700; letter-spacing: .06em; white-space: nowrap; color: var(--ac); }
     .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+    .gs { all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; border: 1px solid #ffffff33; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: #cfd6e6; }
+    .gs:hover { border-color: #ffffff88; } .gs.on { border-color: #00e5ff; color: #fff; box-shadow: 0 0 10px #00e5ff55; } .gs:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
     .sw { all: unset; cursor: pointer; box-sizing: border-box; width: 26px; height: 26px; border-radius: 50%; background: var(--c); border: 2px solid #ffffff33; display: grid; place-items: center; font-size: 13px; color: #000; transition: transform .12s, box-shadow .12s; }
     .sw:hover { transform: scale(1.12); } .sw.on { border-color: #fff; box-shadow: 0 0 10px var(--c); } .sw:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
     .tag { font-size: 12px; opacity: .6; margin-top: 6px; min-height: 1.2em; font-style: italic; }
@@ -340,6 +342,8 @@
       <div id="avatarTag" class="tag"></div>
       <label>Color</label>
       <div id="tints" class="swatches"></div>
+      <label>Gun set</label>
+      <div id="gunsets" class="swatches"></div>
       <label>Gun skin</label>
       <div id="skins" class="swatches"></div>
       <div class="row host-only">

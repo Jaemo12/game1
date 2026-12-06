@@ -5,6 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   uTime, trimMaterial, makeSky, makeRain, makeRipples, makeLamp, makeSign, makeHologram,
   makeGradePass, glowSprite, glowTexture,
@@ -13,7 +14,7 @@ import { AVATARS, avatarById, buildAvatar } from './avatars.js';
 import { buildNav, findPath } from './nav.js';
 import { analyzeSites, spotsAround, nearestFree } from './tactics.js';
 import { createAudio } from './audio.js';
-import { loadGunPack } from './gunpack.js';
+import { loadGunPack, tintGunPack, GUN_STYLES } from './gunpack.js';
 import { decorateRooms } from './interiors.js';
 import { net, connect, send as netSend, waitFor, leave as netLeave } from './net.js';
 import {
@@ -32,7 +33,7 @@ function lerpAngle(a, b, t) {
 }
 
 // ---------------------------------------------------------------- settings
-const settings = { name: 'Player', sens: 1, bots: 3, difficulty: 'normal', quality: 'low', volume: 0.7, avatar: 'kaze', map: 'yard' };
+const settings = { name: 'Player', sens: 1, bots: 3, difficulty: 'normal', quality: 'low', volume: 0.7, avatar: 'kaze', map: 'split' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('neon-arena') || '{}')); } catch {}
 // Rebindable keys (Settings > Keys). Values are KeyboardEvent.code names.
 const DEFAULT_BINDS = {
@@ -44,6 +45,7 @@ settings.binds = { ...DEFAULT_BINDS, ...(settings.binds || {}) };
 settings.fov ??= 78;
 settings.tint ??= '';       // '' = the avatar's own color, else '#rrggbb'
 settings.skin ??= 'default'; // gun skin
+settings.gunStyle ??= 'classic'; // gun set: classic | future
 settings.xhStyle ??= 'crossdot';
 settings.xhColor ??= '#ffffff';
 // Graphics now default to Low (smoother). Reset older saves that stored High by default.
@@ -157,10 +159,25 @@ const animated = [];    // decorations with an update(t, dt)
 
 // Procedural surface textures (see textures.js). Only the ones this map uses are generated.
 setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy());
+// Photo textures (CC0, from Quaternius's "Modular City" kit), in public/textures.
+// name-color.jpg, plus name-normal.jpg and name-orm.jpg (green = roughness) where the pack has them.
+const texLoader = new THREE.TextureLoader();
+function photo(name, { normal = name, orm = name } = {}) {
+  const load = (n, k, srgb) => {
+    const t = texLoader.load(`./textures/${n}-${k}.jpg`);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  return { map: load(name, 'color', true), normalMap: normal ? load(normal, 'normal') : null, roughnessMap: orm ? load(orm, 'orm') : null };
+}
 const TEX_MAKERS = {
-  concrete: () => concrete({ seed: 1 }),
-  wall: () => concrete({ seed: 2, base: [122, 120, 118], seams: true }),
-  container, crate, brick,
+  concrete: () => photo('concrete'),
+  wall: () => photo('concrete'),
+  brick: () => photo('brick'),
+  sand: () => photo('concrete'), // rendered walls: the concrete photo, tinted by the map's wall colour
+  plaster: () => photo('concrete'),
+  container, crate,
   steel: () => steelPlates(),
   panel: () => scifiPanel(),
   locker: () => lockers(),
@@ -168,17 +185,20 @@ const TEX_MAKERS = {
 const TEX = {};
 const getTex = (type) => (TEX[type] ??= TEX_MAKERS[type]());
 // How many metres one texture covers, per surface (crates show one texture per face).
-const TILE = { concrete: 3, barrier: 2, wall: 6, container: 2.6, steel: 2.5, brick: 3, panel: 3, locker: 2.4 };
+const TILE = { concrete: 4, barrier: 2.5, wall: 5, container: 2.6, steel: 2.5, brick: 2.2, sand: 3.5, plaster: 5, panel: 3, locker: 2.4 };
 const surfaceCache = new Map();
 function surface(type, paint) {
   const key = type + ':' + (paint ?? '');
   if (!surfaceCache.has(key)) {
     const t = getTex(type === 'barrier' ? 'concrete' : type);
-    surfaceCache.set(key, new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshStandardMaterial({
       map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 1,
       metalness: { container: 0.45, steel: 0.45, panel: 0.35, locker: 0.55 }[type] ?? 0,
-      color: paint ?? ({ container: 0x9a3f2c, brick: 0xa0705e, panel: 0x8a93a8, locker: 0x3f6fae }[type] ?? 0xffffff),
-    }));
+      color: paint ?? ({ container: 0x9a3f2c, panel: 0x8a93a8, locker: 0x3f6fae }[type] ?? 0xffffff),
+    });
+    mat.color.multiplyScalar({ sand: 1.2, plaster: 1.7 }[type] ?? 1); // the photo is mid-grey; painted walls are brighter
+    if (type === 'plaster') mat.normalScale.set(0.5, 0.5);
+    surfaceCache.set(key, mat);
   }
   return surfaceCache.get(key);
 }
@@ -187,12 +207,17 @@ const getHazard = () => (hazardMat ??= new THREE.MeshStandardMaterial({ map: haz
 
 // Ground
 const S = ARENA.size / 2, WH = ARENA.wallHeight;
-const ground = ENV.floor === 'dock' ? dockFloor() : ENV.floor === 'academy' ? academyFloor() : asphalt();
-for (const t of Object.values(ground)) t.repeat.set(4, 4);
+const PHOTO_FLOORS = { // name: [texture set, metres per tile, tint]
+  street: [() => photo('asphalt', { normal: 'concrete', orm: 'concrete' }), 5, [1.9, 1.85, 1.8]], dirt: [() => photo('dirt'), 6, [1.25, 1.1, 0.9]],
+  slab: [() => photo('concrete'), 6, [0.62, 0.64, 0.68]], polished: [() => photo('concrete'), 8, [1.15, 1.2, 1.3]],
+};
+const photoFloor = PHOTO_FLOORS[ENV.floor];
+const ground = photoFloor ? photoFloor[0]() : ENV.floor === 'dock' ? dockFloor() : ENV.floor === 'academy' ? academyFloor() : asphalt();
+for (const t of Object.values(ground)) t?.repeat.set(photoFloor ? ARENA.size / photoFloor[1] : 4, photoFloor ? ARENA.size / photoFloor[1] : 4);
 const floor = new THREE.Mesh(
   new THREE.PlaneGeometry(ARENA.size, ARENA.size),
   new THREE.MeshStandardMaterial({
-    ...ground, roughness: 1, metalness: 0, normalScale: new THREE.Vector2(0.6, 0.6), envMapIntensity: ground.emissiveMap ? 0.6 : 0.25,
+    ...ground, color: photoFloor ? new THREE.Color(...photoFloor[2]) : 0xffffff, roughness: 1, metalness: 0, normalScale: new THREE.Vector2(0.6, 0.6), envMapIntensity: ground.emissiveMap ? 0.6 : 0.25,
     emissive: ground.emissiveMap ? 0xffffff : 0x000000, emissiveIntensity: 0.9, // glowing seams (Neon Academy)
   }),
 );
@@ -314,6 +339,32 @@ function dressWall(b) {
   }
 }
 
+// Models from CC0 packs (Quaternius "Sci-Fi Essentials" and "Modular City"), in public/models/kit. They load after the map is
+// built: each one replaces the plain shape that stands in for it (same size, same collision), so nothing waits on them.
+const kitLoader = new GLTFLoader();
+const kitCache = new Map();
+function kitModel(name) {
+  if (!kitCache.has(name)) kitCache.set(name, kitLoader.loadAsync(`./models/kit/${name}.gltf`).then((g) => {
+    g.scene.updateMatrixWorld(true);
+    g.scene.traverse((o) => { if (o.isMesh) { o.material.side = THREE.FrontSide; for (const k of ['map', 'normalMap', 'roughnessMap']) if (o.material[k]) o.material[k].anisotropy = 4; } });
+    return { scene: g.scene, box: new THREE.Box3().setFromObject(g.scene) };
+  }));
+  return kitCache.get(name);
+}
+// Put a copy of a model inside parent so that it fills the box (w, h, d) whose bottom centre is at (0, y0, 0) in parent's space.
+function fitKit(name, parent, w, h, d, y0 = 0, done) {
+  kitModel(name).then(({ scene: src, box }) => {
+    const m = src.clone();
+    const sx = w / (box.max.x - box.min.x), sy = h / (box.max.y - box.min.y), sz = d / (box.max.z - box.min.z);
+    m.scale.set(sx, sy, sz);
+    m.position.set(-(box.min.x + box.max.x) / 2 * sx, y0 - box.min.y * sy, -(box.min.z + box.max.z) / 2 * sz);
+    m.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
+    parent.add(m);
+    done?.(m);
+  }).catch((e) => console.warn('model', name, e));
+}
+const hiddenMat = new THREE.MeshBasicMaterial({ visible: false }); // still stops bullets, just is not drawn
+
 // Props: small things that make a space look lived-in. Most block movement (as a box).
 const PROP_COLORS = [0xc0503a, 0x3a78b0, 0x3c9a5c, 0xd9a03a, 0xe8e8e0, 0x8a4aa8];
 function addProp([kind, px, pz, rot = 0, color]) {
@@ -326,6 +377,8 @@ function addProp([kind, px, pz, rot = 0, color]) {
     m.position.y = 0.5; m.castShadow = true; g.add(m);
     for (const yy of [0.25, 0.75]) { const r = new THREE.Mesh(new THREE.CylinderGeometry(0.435, 0.435, 0.05, 14), plain(0x222222, { metal: 0.6 })); r.position.y = yy; g.add(r); }
     cw = cd = 0.9; ch = 1;
+    const plainParts = [...g.children];
+    fitKit(drand() < 0.5 ? 'barrel1' : 'barrel2', g, 0.84, 1.12, 0.84, 0, () => plainParts.forEach((p) => g.remove(p)));
   } else if (kind === 'car') {
     decoBox(4.2, 0.7, 1.9, 0, 0.62, 0, plain(col, { rough: 0.35, metal: 0.5 }), g);
     decoBox(2.3, 0.7, 1.7, -0.2, 1.3, 0, plain(0x10141c, { rough: 0.1, metal: 0.7 }), g);
@@ -338,8 +391,8 @@ function addProp([kind, px, pz, rot = 0, color]) {
     }
     cw = 4.2; cd = 1.9; ch = 1.35;
   } else if (kind === 'planter') {
-    decoBox(1.6, 0.55, 1.6, 0, 0.275, 0, plain(0x8d8374), g);
-    decoBox(1.4, 0.06, 1.4, 0, 0.56, 0, plain(0x3a2a1c), g);
+    const tub = [decoBox(1.6, 0.55, 1.6, 0, 0.275, 0, plain(0x8d8374), g), decoBox(1.4, 0.06, 1.4, 0, 0.56, 0, plain(0x3a2a1c), g)];
+    fitKit('planter', g, 1.6, 0.58, 1.6, 0, () => tub.forEach((p) => g.remove(p)));
     decoBox(0.18, 1.4, 0.18, 0, 1.2, 0, plain(0x5a3f2a), g);
     for (const [ox, oy, oz, r] of [[0, 2.4, 0, 1.0], [0.5, 2.0, 0.2, 0.7], [-0.45, 2.1, -0.2, 0.75]]) {
       const f = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), plain(0x3f8a4c, { rough: 0.95 }));
@@ -384,6 +437,7 @@ function addProp([kind, px, pz, rot = 0, color]) {
   if (cw) collide(px, 0, pz, sideways ? cd : cw, ch, sideways ? cw : cd);
 }
 
+let crateN = 0;
 function addBox(b, type = b.t || 'concrete', paint = b.p) {
   const { x, z, w, h, d } = b;
   const y = b.y || 0;
@@ -395,6 +449,10 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
   scene.add(m);
   worldMeshes.push(m);
   collide(x, y, z, w, h, d);
+  if (type === 'crate') { // a real crate model takes the place of the textured box once it has loaded
+    const big = h > 2, name = big ? 'crate' : (ENV.crates || ['crate_tarp', 'crate'])[crateN++ % (ENV.crates || [0, 0]).length];
+    fitKit(name, m, w, h, d, -h / 2, () => { m.material = hiddenMat; m.castShadow = false; });
+  }
 
   if (type === 'barrier') { // yellow/black hazard band on both long sides
     const long = w > d;
@@ -404,7 +462,7 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
     stripe.position.set(x, y + h - 0.25, z);
     scene.add(stripe);
   }
-  if ((type === 'concrete' || type === 'panel') && h > 0.9 && b.c) { // a thin neon accent line near the top
+  if (['concrete', 'panel', 'plaster', 'brick', 'sand'].includes(type) && h > 0.9 && b.c) { // a thin neon accent line near the top
     const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.035, d + 0.02), neonMat(b.c, 1.2));
     band.position.set(x, y + h - 0.3, z);
     scene.add(band);
@@ -440,6 +498,21 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
 }
 BOXES.forEach((b) => addBox(b));
 (MAP.props || []).forEach((p) => { if (!(p[0] === 'post' && ARENA.wallHeight <= 5)) addProp(p); });
+// Street details on city maps: manhole covers and drains on the road (flat, no collision).
+if (ENV.floor === 'street' && MAP.grid) {
+  const inRoom = (cx, cz) => (MAP.interiors || []).some((r) => cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1);
+  const free = [];
+  MAP.grid.forEach((row, cz) => { for (let cx = 0; cx < row.length; cx++) if (row[cx] === '.' && !MAP.reserved?.has(cx + ',' + cz) && !inRoom(cx, cz)) free.push([cx, cz]); });
+  for (let i = 0; i < 16 && free.length; i++) {
+    const [cx, cz] = free.splice(Math.floor(drand() * free.length), 1)[0];
+    const holder = new THREE.Group();
+    holder.position.set(-S + (cx + 0.5) * 2.5 + (drand() - 0.5) * 1.2, 0.012, -S + (cz + 0.5) * 2.5 + (drand() - 0.5) * 1.2);
+    holder.rotation.y = Math.floor(drand() * 4) * Math.PI / 2;
+    scene.add(holder);
+    if (i % 3 === 0) fitKit('manhole', holder, 0.95, 0.03, 0.95, 0, (m) => m.traverse((o) => { o.castShadow = false; }));
+    else fitKit('drain', holder, 0.6, 0.03, 0.6, 0, (m) => m.traverse((o) => { o.castShadow = false; }));
+  }
+}
 // Room interiors: themed floors, painted walls and furniture (interiors.js)
 if (MAP.interiors?.length) {
   decorateRooms({ scene, rooms: MAP.interiors, grid: MAP.grid, cell: 2.5, half: ARENA.size / 2, height: WH, blocked: MAP.reserved,
@@ -642,11 +715,11 @@ if (ENV.cranes) {
   } } });
 })();
 
-// ---------------------------------------------------------------- hide what walls block (indoor maps)
-// Walls that reach the ceiling hide whatever is behind them. For each 4 m square the camera can stand in, we work out
+// ---------------------------------------------------------------- hide what walls block
+// Walls that reach the ceiling (or, outdoors, the full wall height) hide whatever is behind them. For each 4 m square the camera can stand in, we work out
 // once (seen from above) which things could be visible, and skip drawing the rest.
 const CELL = 4;
-const occluders = !INDOOR ? [] : colliders.filter((c) => c.minY <= 0.05 && c.maxY >= WH - 0.05 && c.maxY < WH + 5
+const occluders = colliders.filter((c) => c.minY <= 0.05 && c.maxY >= WH - 0.05 && c.maxY < WH + 5
   && Math.max(c.maxX - c.minX, c.maxZ - c.minZ) > 2);
 const cullables = [];
 if (occluders.length) {
@@ -657,6 +730,7 @@ if (occluders.length) {
     box.setFromObject(o);
     const w = box.max.x - box.min.x, d = box.max.z - box.min.z;
     if (box.isEmpty() || w > 20 || d > 20) continue; // floor, merged shadows and long outer walls stay
+    if (box.max.y > WH + 0.6 || Math.max(Math.abs(box.min.x), Math.abs(box.max.x), Math.abs(box.min.z), Math.abs(box.max.z)) > S + 2) continue; // skyline, cranes: seen over the walls
     const xs = [box.min.x, (box.min.x + box.max.x) / 2, box.max.x], zs = [box.min.z, (box.min.z + box.max.z) / 2, box.max.z];
     const pts = [];
     for (const x of xs) for (const z of zs) {
@@ -1279,11 +1353,11 @@ const accentMats = [];
 function accentMat(c, k = 1) { const m = glowMat(c, k); accentMats.push({ m, c, k }); return m; }
 const SKINS = [
   { id: 'default', name: 'Default' },
-  { id: 'crimson', name: 'Crimson', c: 0xff3355, poly: 0x7a2a36 },
-  { id: 'ice', name: 'Ice', c: 0x9fe8ff, poly: 0x486a82 },
-  { id: 'gold', name: 'Gold', c: 0xffd23c, poly: 0x7a6226, wood: 0xc9a060 },
-  { id: 'toxic', name: 'Toxic', c: 0x8bff3c, poly: 0x35662a },
-  { id: 'void', name: 'Void', c: 0xa66bff, poly: 0x3f2e66 },
+  { id: 'crimson', name: 'Crimson', c: 0xff3355, poly: 0x7a2a36, panel: 0xc23a4c },
+  { id: 'ice', name: 'Ice', c: 0x9fe8ff, poly: 0x486a82, panel: 0xe6f4ff },
+  { id: 'gold', name: 'Gold', c: 0xffd23c, poly: 0x7a6226, wood: 0xc9a060, panel: 0xd9a93a },
+  { id: 'toxic', name: 'Toxic', c: 0x8bff3c, poly: 0x35662a, panel: 0x5d8f3c },
+  { id: 'void', name: 'Void', c: 0xa66bff, poly: 0x3f2e66, panel: 0x4a3a78 },
 ];
 const skinNow = () => SKINS.find((s) => s.id === settings.skin) || SKINS[0];
 function applySkin() {
@@ -1291,6 +1365,7 @@ function applySkin() {
   for (const a of accentMats) a.m.color.set(s.c ?? a.c).multiplyScalar(a.k);
   vmPoly.color.set(s.poly ?? 0xffffff);
   vmWood.color.set(s.wood ?? 0xffffff);
+  tintGunPack(s.c, s.panel);
 }
 { // Pulse Rifle: modern carbine (cyan accent)
   const g = new THREE.Group(), accent = accentMat(0x00e5ff, 0.9);
@@ -1457,6 +1532,34 @@ function applySkin() {
   g.userData.muzzle = -0.3;
   models.knife = g;
 }
+{ // Photon Bow: a compound bow held canted, with a glowing string and an energy arrow (rose accent)
+  const g = new THREE.Group(), accent = accentMat(0xff4f7a, 1.3), b = new THREE.Group();
+  part(b, 0.026, 0.17, 0.04, 0.03, 0, -0.3, vmDark);                 // riser
+  part(b, 0.03, 0.085, 0.032, 0.03, -0.035, -0.285, vmPoly, 0.12);   // grip
+  part(b, 0.022, 0.006, 0.03, 0.012, 0.012, -0.3, vmDark);           // arrow rest
+  for (const s of [-1, 1]) {
+    const pts = [[0.03, 0.08, -0.3], [0.028, 0.2, -0.335], [0.016, 0.33, -0.28], [0, 0.42, -0.16]].map(([x, y, z]) => new THREE.Vector3(x, y * s, z));
+    const limb = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.011, 8), vmPoly);
+    limb.scale.x = 0.6; limb.position.x = 0.012; b.add(limb);
+    b.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => p.clone().add(new THREE.Vector3(-0.001, 0, -0.011)))), 20, 0.0022, 5), accent)); // light strip
+    const cam = tube(b, 0.02, 0.008, 0, 0.42 * s, -0.16, vmSteel); cam.rotation.set(0, 0, Math.PI / 2); // wheel at the limb tip
+    part(b, 0.03, 0.03, 0.05, 0.03, 0.095 * s, -0.3, vmSteel);       // limb pocket
+    const str = [new THREE.Vector3(0, 0.42 * s, -0.14), new THREE.Vector3(-0.03, 0, -0.02)];
+    b.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(str[0], str[1]), 1, 0.0016, 5), accent)); // string
+  }
+  b.position.x = 0.03; b.rotation.z = -0.38; // canted, so the riser sits beside the line of sight
+  g.add(b);
+  const arrow = new THREE.Group();
+  tube(arrow, 0.005, 0.5, 0, 0, -0.27, accent);                    // energy shaft
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.05, 8), accent);
+  head.rotation.x = -Math.PI / 2; head.position.set(0, 0, -0.54); arrow.add(head);
+  for (const r of [0, Math.PI / 2]) part(arrow, 0.0015, 0.024, 0.05, 0, 0, -0.045, accent, 0, 0, r + Math.PI / 4); // fletching
+  g.add(arrow);
+  g.userData.arrow = arrow;
+  g.position.set(0, 0.07, -0.08);
+  g.userData.muzzle = -0.6;
+  models.bow = g;
+}
 { // Hornet SMG: compact, suppressed, with a vertical foregrip (mint accent)
   const g = new THREE.Group(), accent = accentMat(0x4dffb8, 0.9);
   part(g, 0.066, 0.07, 0.3, 0, 0.02, -0.06);                         // receiver
@@ -1508,7 +1611,7 @@ function applySkin() {
 for (const g of Object.values(models)) { g.visible = false; vm.add(g); }
 applySkin();
 // Height of each gun's sight (in model space), so aiming puts it exactly in the middle of the screen.
-const SIGHT_Y = { rifle: 0.122, smg: 0.115, burst: 0.0925, shotgun: 0.057, sniper: 0.088, pistol: 0.065, cannon: 0.09, knife: 0.1 };
+const SIGHT_Y = { rifle: 0.122, smg: 0.115, burst: 0.0925, shotgun: 0.057, sniper: 0.088, pistol: 0.065, cannon: 0.09, knife: 0.1, bow: 0.088 };
 // The small glowing sight dots were big and bloomed into a blob bigger than a head: make them tiny and dim.
 const sightDots = {};
 for (const [id, m] of Object.entries(models)) {
@@ -1522,22 +1625,33 @@ for (const [id, m] of Object.entries(models)) {
 }
 // Red dot and holo sights: while aiming, a crisp on-screen reticle replaces the 3D dot (exactly where shots go).
 const RETICLE = { rifle: 'dot', smg: 'holo' };
-// Swap in the downloaded gun models (gunpack.js) once they have loaded. Add ?oldguns to the URL to compare.
-if (!new URLSearchParams(location.search).has('oldguns')) {
-  loadGunPack(models).then((pack) => {
-    for (const [id, { group, sightY, optic }] of Object.entries(pack)) {
-      const old = models[id];
-      group.position.copy(old.position);
-      group.visible = old.visible;
-      old.visible = false;
-      vm.add(group);
-      models[id] = group;
-      SIGHT_Y[id] = sightY;
-      if (optic) RETICLE[id] = RETICLE[id] || 'dot'; else delete RETICLE[id]; // red-dot sights show a dot; the rest use their iron sights
+// Swap in a set of gun models (gunpack.js): 'classic' or 'future', picked in the menu. Add ?oldguns to the URL to
+// see the built-in shapes instead.
+const procModels = { ...models }, RETICLE_BASE = { ...RETICLE }, SIGHT_BASE = { ...SIGHT_Y };
+const gunCtx = {
+  colors: Object.fromEntries(WEAPON_LIST.map((w) => [w.id, w.color])),
+  mats: { metal: vmMetal, dark: vmDark, steel: vmSteel, poly: vmPoly, wood: vmWood, glass: vmGlass },
+  accent: (c) => accentMat(c, 1.2),
+};
+function setGunStyle(style) {
+  if (new URLSearchParams(location.search).has('oldguns')) return;
+  loadGunPack(style, procModels, gunCtx).then((pack) => {
+    if (settings.gunStyle !== style) return; // changed again while loading
+    for (const id of Object.keys(procModels)) {
+      const old = procModels[id], now = models[id], next = pack[id]?.group || old;
+      if (next !== old) { next.position.copy(old.position); vm.add(next); }
+      if (now !== next) now.visible = false;
+      models[id] = next;
+      SIGHT_Y[id] = pack[id] ? pack[id].sightY : SIGHT_BASE[id];
+      if (pack[id]?.optic) RETICLE[id] = RETICLE_BASE[id] || 'dot';
+      else if (pack[id]) delete RETICLE[id]; // no optic: aim over the top of the gun
+      else if (RETICLE_BASE[id]) RETICLE[id] = RETICLE_BASE[id];
     }
-    if (pack[W.id]) equip(W.id, true);
+    applySkin();
+    equip(W.id, true);
   });
 }
+setGunStyle(settings.gunStyle);
 // Magazines: the parts under each rifle are moved into their own group so a reload can pull them out.
 const MAG_RULES = {
   rifle: (p) => p.y <= -0.13 && p.z > -0.2 && p.z < -0.05,
@@ -1612,6 +1726,7 @@ const FEEL = {
   cannon:  { back: 0.09, rise: 0.22, roll: 0.08, punch: 0.035, pyaw: 0.012, prol: 0.015, equip: 0.45, sway: 0.3, shell: 1 },
   shotgun: { back: 0.1, rise: 0.18, roll: 0.06, punch: 0.04, pyaw: 0.012, prol: 0.012, equip: 0.5, sway: 0.2, shell: 0 },
   sniper:  { back: 0.14, rise: 0.26, roll: 0.07, punch: 0.06, pyaw: 0.014, prol: 0.02, equip: 0.65, sway: 0, shell: 0 },
+  bow:     { back: 0.03, rise: 0.02, roll: 0.03, punch: 0.006, pyaw: 0.003, prol: 0.004, equip: 0.42, sway: 0.3, shell: 0 },
   knife:   { back: 0, rise: 0, roll: 0, punch: 0, pyaw: 0, prol: 0, equip: 0.25, sway: 0, shell: 0 },
 };
 // Springs give recoil its weight: it kicks out fast, overshoots a little and settles.
@@ -1914,11 +2029,16 @@ function buildPicker() {
 const TINTS = ['', '#ff4d6d', '#4dd2ff', '#ffd23c', '#9d7cff', '#7cff9f', '#ffffff'];
 function buildLooks() {
   $('tints').innerHTML = TINTS.map((t) => `<button type="button" class="sw ${t === settings.tint ? 'on' : ''}" data-t="${t}" title="${t ? 'Color ' + t : 'Original color'}" aria-pressed="${t === settings.tint}" style="--c:${t || hex(avatarById(settings.avatar).color)}">${t ? '' : '↺'}</button>`).join('');
+  $('gunsets').innerHTML = GUN_STYLES.map((g) => `<button type="button" class="gs ${g.id === settings.gunStyle ? 'on' : ''}" data-g="${g.id}" aria-pressed="${g.id === settings.gunStyle}">${g.name}</button>`).join('');
   $('skins').innerHTML = SKINS.map((s) => `<button type="button" class="sw ${s.id === settings.skin ? 'on' : ''}" data-s="${s.id}" title="${s.name}" aria-pressed="${s.id === settings.skin}" style="--c:${s.c ? hex(s.c) : '#8a93a8'}">${s.c ? '' : '↺'}</button>`).join('');
 }
 $('tints').addEventListener('click', (e) => {
   const b = e.target.closest('.sw'); if (!b) return;
   settings.tint = b.dataset.t; player.color = avColor(); saveSettings(); if (started) avatarDirty = true; buildLooks();
+});
+$('gunsets').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b || b.dataset.g === settings.gunStyle) return;
+  settings.gunStyle = b.dataset.g; setGunStyle(settings.gunStyle); saveSettings(); buildLooks();
 });
 $('skins').addEventListener('click', (e) => {
   const b = e.target.closest('.sw'); if (!b) return;
@@ -2027,6 +2147,7 @@ const WICON = {
   sniper: '<rect x="2" y="5" width="7" height="4"/><rect x="9" y="5" width="16" height="3"/><rect x="25" y="6" width="14" height="1.5"/><rect x="12" y="1.5" width="10" height="2.5"/><rect x="14" y="4" width="1.6" height="1.5"/><rect x="19" y="4" width="1.6" height="1.5"/>',
   pistol: '<rect x="10" y="4" width="19" height="4"/><rect x="12" y="8" width="5" height="5"/><rect x="29" y="5" width="4" height="2"/>',
   cannon: '<rect x="6" y="3" width="26" height="5"/><rect x="32" y="4" width="6" height="3"/><rect x="10" y="8" width="7" height="6"/>',
+  bow: '<polygon points="12,0 14,0 23,4 25,7 23,10 14,14 12,14 20,9 21.5,7 20,5"/><rect x="12" y="0" width="1" height="14"/><rect x="5" y="6.4" width="28" height="1.2"/><polygon points="33,4.5 39,7 33,9.5"/>',
   knife: '<polygon points="12,9 26,2 38,4 28,9"/><rect x="2" y="8" width="10" height="3"/>',
   frag: '<circle cx="20" cy="9" r="5"/><rect x="18" y="1" width="4" height="4"/><rect x="21" y="1" width="6" height="1.5"/>',
   blast: '<circle cx="20" cy="7" r="5"/><rect x="19" y="0" width="2" height="14"/><rect x="13" y="6" width="14" height="2"/>',
@@ -2381,6 +2502,8 @@ const BOT_GUNS = {
     dmg: (d) => Math.round(d.dmg * 1.2), acc: (d, dist) => d.accuracy - dist * 0.007 },
   cannon: { range: [8, 25], maxDist: 55, interval: 2.6,
     dmg: (d) => Math.round(d.dmg * 3.5), acc: (d, dist) => d.accuracy - dist * 0.008 },
+  bow: { range: [10, 28], maxDist: 60, interval: 2.4,
+    dmg: (d) => Math.round(d.dmg * 3.2), acc: (d, dist) => d.accuracy + 0.03 - dist * 0.004 },
   smg: { range: [4, 16], maxDist: 38, interval: 0.5,
     dmg: (d) => Math.round(d.dmg * 0.7), acc: (d, dist) => d.accuracy + 0.04 - dist * 0.01 },
   burst: { range: [10, 28], maxDist: 62, interval: 1.5,
@@ -2390,15 +2513,15 @@ const BOT_GUNS = {
 // Bot personalities: how they fight and what they carry. Each bot gets one (see makeBot).
 const PERSONAS = {
   balanced: { label: 'Balanced', speed: 1, range: 1, react: 1, acc: 1, fire: 1,
-    loadout: [['rifle', 0.3], ['burst', 0.15], ['smg', 0.15], ['shotgun', 0.15], ['sniper', 0.1], ['pistol', 0.07], ['cannon', 0.08]] },
+    loadout: [['rifle', 0.3], ['burst', 0.15], ['smg', 0.15], ['shotgun', 0.15], ['sniper', 0.1], ['pistol', 0.05], ['cannon', 0.05], ['bow', 0.05]] },
   rusher: { label: 'Rusher', speed: 1.12, range: 0.55, react: 0.85, acc: 0.95, fire: 0.9, rush: true,
     loadout: [['smg', 0.4], ['shotgun', 0.3], ['burst', 0.1], ['cannon', 0.1], ['rifle', 0.1]] },
   sniper: { label: 'Sniper', speed: 0.9, range: 1.7, react: 1.1, acc: 1.1, fire: 1.15, hold: true,
-    loadout: [['sniper', 0.75], ['burst', 0.15], ['rifle', 0.1]] },
+    loadout: [['sniper', 0.65], ['bow', 0.15], ['burst', 0.1], ['rifle', 0.1]] },
   anchor: { label: 'Anchor', speed: 0.92, range: 1, react: 0.95, acc: 1.05, fire: 1, hold: true,
     loadout: [['rifle', 0.4], ['burst', 0.3], ['shotgun', 0.15], ['pistol', 0.15]] },
   flanker: { label: 'Flanker', speed: 1.06, range: 0.8, react: 1, acc: 1, fire: 1,
-    loadout: [['smg', 0.25], ['rifle', 0.25], ['burst', 0.2], ['cannon', 0.15], ['shotgun', 0.15]] },
+    loadout: [['smg', 0.25], ['rifle', 0.25], ['burst', 0.2], ['cannon', 0.1], ['shotgun', 0.1], ['bow', 0.1]] },
 };
 const PERSONA_ORDER = ['balanced', 'rusher', 'sniper', 'anchor', 'flanker', 'rusher', 'sniper'];
 function personaDiff(b) { // the difficulty, adjusted for this bot's personality (cached)
@@ -3183,14 +3306,14 @@ const NADES = {
 const NADE_IDS = ['flash', 'smoke', 'frag'];
 const emptyNades = () => ({ flash: 0, smoke: 0, frag: 0 });
 const BUY_ITEMS = [
-  { id: 'pistol' }, { id: 'cannon' }, { id: 'smg' }, { id: 'shotgun' }, { id: 'burst' }, { id: 'rifle' }, { id: 'sniper' },
+  { id: 'pistol' }, { id: 'cannon' }, { id: 'smg' }, { id: 'shotgun' }, { id: 'bow' }, { id: 'burst' }, { id: 'rifle' }, { id: 'sniper' },
   { id: 'armor', name: 'Armor', price: ECONOMY.armorPrice },
   ...NADE_IDS.map((id) => ({ id, nade: true, name: NADES[id].name, price: NADES[id].price })),
 ].map((it) => ({ ...it, name: it.name || WEAPONS[it.id].name, price: it.price ?? WEAPONS[it.id].price }));
 const economyOn = () => mode === 'demo';
-const BEST_FIRST = ['rifle', 'sniper', 'burst', 'smg', 'shotgun', 'cannon', 'pistol'];
-const BUY_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus'];
-const BUY_KEY_LABELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-'];
+const BEST_FIRST = ['rifle', 'sniper', 'burst', 'bow', 'smg', 'shotgun', 'cannon', 'pistol'];
+const BUY_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus', 'Equal'];
+const BUY_KEY_LABELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
 
 function resetEconomy(e) {
   e.money = ECONOMY.start;
@@ -3240,7 +3363,7 @@ function botBuy(b) {
   if (!owns(b, 'rifle') && !owns(b, 'sniper')) {
     const m = b.money;
     const want = m >= 5700 && Math.random() < 0.25 ? 'sniper' : m >= 2900 ? 'rifle' : m >= 2400 && Math.random() < 0.5 ? 'burst'
-      : m >= 1700 && Math.random() < 0.5 ? 'smg' : m >= 1200 && Math.random() < 0.6 ? 'shotgun' : m >= 700 && Math.random() < 0.6 ? 'cannon' : null;
+      : m >= 2000 && Math.random() < 0.2 ? 'bow' : m >= 1700 && Math.random() < 0.5 ? 'smg' : m >= 1200 && Math.random() < 0.6 ? 'shotgun' : m >= 700 && Math.random() < 0.6 ? 'cannon' : null;
     if (want) tryBuy(b, want);
   }
   if (b.money >= ECONOMY.armorPrice + 300) tryBuy(b, 'armor');
@@ -4376,6 +4499,7 @@ function tick(dt) {
     mag.position.set(0, -off * 0.32, off * 0.05);
     mag.rotation.x = off * 0.5;
   }
+  models.bow.userData.arrow.visible = W.id !== 'bow' || (time >= gun.nextFire - 0.3 && !gun.reloading && gun.ammo.bow > 0); // the next arrow appears just before you can fire
   // Sniper bolt: lift the handle, pull it back, push it forward, lock it down.
   const bolt = models.sniper.userData.bolt;
   if (bolt) {
@@ -4412,7 +4536,7 @@ function tick(dt) {
   gun.flashT -= dt;
   muzzleFlash.visible = gun.flashT > 0;
   muzzleFlash.rotation.z = Math.random() * Math.PI;
-  if (gun.flashT > 0 && !muzzleFlash.userData.sized) { muzzleFlash.userData.sized = true; muzzleFlash.scale.setScalar((W.id === 'shotgun' ? 1.8 : W.id === 'sniper' ? 1.6 : W.id === 'cannon' ? 1.4 : 1) * rand(0.8, 1.25)); }
+  if (gun.flashT > 0 && !muzzleFlash.userData.sized) { muzzleFlash.userData.sized = true; muzzleFlash.scale.setScalar((W.id === 'shotgun' ? 1.8 : W.id === 'sniper' ? 1.6 : W.id === 'cannon' ? 1.4 : W.id === 'bow' ? 0.4 : 1) * rand(0.8, 1.25)); }
   if (gun.flashT <= 0) muzzleFlash.userData.sized = false;
   muzzleLight.intensity = gun.flashT > 0 ? 8 : 0;
   updateCulling(); // last, once the camera is where this frame will be drawn from
