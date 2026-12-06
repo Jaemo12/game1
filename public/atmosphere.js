@@ -462,7 +462,7 @@ export function floorTextures(maxAniso) {
 // vignette and film grain.
 export function makeGradePass() {
   return new ShaderPass({
-    uniforms: { tDiffuse: { value: null }, uTime, uRes: { value: new THREE.Vector2(1, 1) } },
+    uniforms: { tDiffuse: { value: null }, uTime, uRes: { value: new THREE.Vector2(1, 1) }, uFxaa: { value: 0 } },
     vertexShader: /* glsl */`
       varying vec2 vUv;
       void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -470,13 +470,37 @@ export function makeGradePass() {
       uniform sampler2D tDiffuse;
       uniform float uTime;
       uniform vec2 uRes;
+      uniform float uFxaa;
       varying vec2 vUv;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+      // FXAA (the classic "lite" version): finds edges by brightness and blends along them. Cheap anti-aliasing.
+      vec3 fxaa(vec2 uv) {
+        vec2 px = 1.0 / uRes;
+        vec3 rgbNW = texture2D(tDiffuse, uv + vec2(-1.0, -1.0) * px).rgb;
+        vec3 rgbNE = texture2D(tDiffuse, uv + vec2(1.0, -1.0) * px).rgb;
+        vec3 rgbSW = texture2D(tDiffuse, uv + vec2(-1.0, 1.0) * px).rgb;
+        vec3 rgbSE = texture2D(tDiffuse, uv + vec2(1.0, 1.0) * px).rgb;
+        vec3 rgbM = texture2D(tDiffuse, uv).rgb;
+        float lNW = dot(rgbNW, LUMA), lNE = dot(rgbNE, LUMA), lSW = dot(rgbSW, LUMA), lSE = dot(rgbSE, LUMA), lM = dot(rgbM, LUMA);
+        float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+        float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+        vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
+        float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+        float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+        dir = clamp(dir * rcp, vec2(-8.0), vec2(8.0)) * px;
+        vec3 a = 0.5 * (texture2D(tDiffuse, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(tDiffuse, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+        vec3 b = a * 0.5 + 0.25 * (texture2D(tDiffuse, uv + dir * -0.5).rgb + texture2D(tDiffuse, uv + dir * 0.5).rgb);
+        float lB = dot(b, LUMA);
+        return (lB < lMin || lB > lMax) ? a : b;
+      }
       void main() {
         vec2 c = vUv - 0.5;
         float r2 = dot(c, c);
         vec2 off = c * r2 * 0.005;
-        vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
+        vec3 col = uFxaa > 0.5 ? fxaa(vUv)
+          : vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
+        col = mix(col, col * col * (3.0 - 2.0 * clamp(col, 0.0, 1.0)), 0.12);    // gentle filmic contrast
         float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
         col += vec3(0.008, 0.006, 0.016) * (1.0 - smoothstep(0.0, 0.35, l));   // violet shadows
         col = mix(vec3(l), col, 1.05);                                         // a touch more saturation
