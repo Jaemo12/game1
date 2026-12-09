@@ -45,7 +45,8 @@ settings.binds = { ...DEFAULT_BINDS, ...(settings.binds || {}) };
 settings.fov ??= 78;
 settings.tint ??= '';       // '' = the avatar's own color, else '#rrggbb'
 settings.skin ??= 'default'; // gun skin
-settings.gunStyle ??= 'classic'; // gun set: classic | future
+if (settings.gunStyleV !== 2) { settings.gunStyle = 'tactical'; settings.gunStyleV = 2; try { localStorage.setItem('neon-arena', JSON.stringify(settings)); } catch {} } // the Blender guns are the new default
+settings.gunStyle ??= 'tactical'; // gun set: tactical | classic | future
 settings.xhStyle ??= 'crossdot';
 settings.xhColor ??= '#ffffff';
 // Graphics now default to Low (smoother). Reset older saves that stored High by default.
@@ -175,7 +176,8 @@ const TEX_MAKERS = {
   concrete: () => photo('concrete'),
   wall: () => photo('concrete'),
   brick: () => photo('brick'),
-  sand: () => photo('concrete'), // rendered walls: the concrete photo, tinted by the map's wall colour
+  sand: () => photo('sandstone'), // sandstone blocks (Poly Haven, CC0)
+  corrugated: () => photo('corrugated'), // corrugated iron (Poly Haven, CC0)
   plaster: () => photo('concrete'),
   container, crate,
   steel: () => steelPlates(),
@@ -185,7 +187,7 @@ const TEX_MAKERS = {
 const TEX = {};
 const getTex = (type) => (TEX[type] ??= TEX_MAKERS[type]());
 // How many metres one texture covers, per surface (crates show one texture per face).
-const TILE = { concrete: 4, barrier: 2.5, wall: 5, container: 2.6, steel: 2.5, brick: 2.2, sand: 3.5, plaster: 5, panel: 3, locker: 2.4 };
+const TILE = { concrete: 4, barrier: 2.5, wall: 5, container: 2.6, steel: 2.5, brick: 2.2, sand: 2.6, corrugated: 2.2, plaster: 5, panel: 3, locker: 2.4 };
 const surfaceCache = new Map();
 function surface(type, paint) {
   const key = type + ':' + (paint ?? '');
@@ -193,10 +195,10 @@ function surface(type, paint) {
     const t = getTex(type === 'barrier' ? 'concrete' : type);
     const mat = new THREE.MeshStandardMaterial({
       map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 1,
-      metalness: { container: 0.45, steel: 0.45, panel: 0.35, locker: 0.55 }[type] ?? 0,
+      metalness: { container: 0.45, steel: 0.45, panel: 0.35, locker: 0.55, corrugated: 0.4 }[type] ?? 0,
       color: paint ?? ({ container: 0x9a3f2c, panel: 0x8a93a8, locker: 0x3f6fae }[type] ?? 0xffffff),
     });
-    mat.color.multiplyScalar({ sand: 1.2, plaster: 1.7 }[type] ?? 1); // the photo is mid-grey; painted walls are brighter
+    mat.color.multiplyScalar({ plaster: 1.7 }[type] ?? 1); // the photo is mid-grey; painted walls are brighter
     if (type === 'plaster') mat.normalScale.set(0.5, 0.5);
     surfaceCache.set(key, mat);
   }
@@ -209,7 +211,7 @@ const getHazard = () => (hazardMat ??= new THREE.MeshStandardMaterial({ map: haz
 const S = ARENA.size / 2, WH = ARENA.wallHeight;
 const PHOTO_FLOORS = { // name: [texture set, metres per tile, tint]
   street: [() => photo('asphalt', { normal: 'concrete', orm: 'concrete' }), 5, [1.9, 1.85, 1.8]], dirt: [() => photo('dirt'), 6, [1.25, 1.1, 0.9]],
-  slab: [() => photo('concrete'), 6, [0.62, 0.64, 0.68]], polished: [() => photo('concrete'), 8, [1.15, 1.2, 1.3]],
+  slab: [() => photo('slabworn'), 5, [0.85, 0.85, 0.88]], polished: [() => photo('tilefloor'), 3.2, [1.1, 1.1, 1.1]], // worn concrete and marble tiles (Poly Haven, CC0)
 };
 const photoFloor = PHOTO_FLOORS[ENV.floor];
 const ground = photoFloor ? photoFloor[0]() : ENV.floor === 'dock' ? dockFloor() : ENV.floor === 'academy' ? academyFloor() : asphalt();
@@ -484,7 +486,7 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
     scene.add(stripe);
     band = stripe;
   }
-  if (['concrete', 'panel', 'plaster', 'brick', 'sand'].includes(type) && h > 0.9 && b.c) { // a thin neon accent line near the top
+  if (['concrete', 'panel', 'plaster', 'brick', 'sand', 'corrugated'].includes(type) && h > 0.9 && b.c) { // a thin neon accent line near the top
     const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.035, d + 0.02), neonMat(b.c, 1.2));
     band.position.set(x, y + h - 0.3, z);
     scene.add(band);
@@ -519,7 +521,7 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
   return m;
 }
 BOXES.forEach((b) => addBox(b));
-(MAP.props || []).forEach((p) => { if (!(p[0] === 'post' && ARENA.wallHeight <= 5)) addProp(p); });
+(MAP.props || []).forEach((p) => { if (!(p[0] === 'post' && INDOOR)) addProp(p); }); // no street lamps under a roof
 // Street details on city maps: manhole covers and drains on the road (flat, no collision).
 if (ENV.floor === 'street' && MAP.grid) {
   const inRoom = (cx, cz) => (MAP.interiors || []).some((r) => cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1);
@@ -639,7 +641,7 @@ if (INDOOR) {
 }
 
 // Street lamps
-for (const [x, z, c] of (INDOOR && WH <= 5 ? [] : ENV.lamps)) { // lamp posts would poke through a low roof
+for (const [x, z, c] of (INDOOR ? [] : ENV.lamps)) { // no street lamps under a roof
   const lamp = makeLamp(x, z, c);
   scene.add(lamp.group, lamp.light);
   const plainLamp = [...lamp.group.children].filter((o) => o.isMesh && !o.material.transparent); // pole, head, bulb (not the light beam)
@@ -1172,7 +1174,7 @@ function killFx(victim, killer, head, weapon) {
     const STREAKS = { 3: 'ON FIRE', 5: 'UNSTOPPABLE', 8: 'GODLIKE', 12: 'LEGENDARY' };
     const s = STREAKS[player.streak];
     centerMsg(s ? `${player.streak} KILL STREAK · ${s}` : `${head ? 'HEADSHOT · ' : ''}ELIMINATED ${victim.name.toUpperCase()}`);
-    sfx.blip(880, 0.08, 0.2); setTimeout(() => sfx.blip(1320, 0.12, 0.2), 70);
+    sfx.kill(head);
   }
   renderScores();
 }
@@ -1272,7 +1274,7 @@ function updateFx(dt) {
       f.obj.rotation.x += f.spin * dt;
       if (f.obj.position.y < 0.03) {
         f.obj.position.y = 0.03; f.v.multiplyScalar(0.35); f.v.y = Math.abs(f.v.y) * 0.3;
-        if (!f.tinked) { f.tinked = true; if (Math.random() < 0.5) sfx.blip(4600 + Math.random() * 900, 0.03, 0.025, 'sine'); }
+        if (!f.tinked) { f.tinked = true; if (Math.random() < 0.5) sfx.tink(0.07); }
       }
       f.obj.scale.setScalar(Math.min(1, f.life / 0.3));
     }
@@ -1293,6 +1295,7 @@ function updateFx(dt) {
 
 // ---------------------------------------------------------------- sound
 const sfx = createAudio(() => settings.volume); // see audio.js
+sfx.setSpace({ indoor: INDOOR, ...(ENV.sound || {}) }); // the map's echo and footstep surface
 
 // Where a sound is relative to you: louder when close, panned left/right, muffled when far.
 function hear(pos, range = 60) {
@@ -1666,7 +1669,7 @@ function setGunStyle(style) {
     if (settings.gunStyle !== style) return; // changed again while loading
     for (const id of Object.keys(procModels)) {
       const old = procModels[id], now = models[id], next = pack[id]?.group || old;
-      if (next !== old) { next.position.copy(old.position); vm.add(next); }
+      if (next !== old) { next.position.copy(old.position); next.quaternion.copy(old.quaternion); vm.add(next); }
       if (now !== next) now.visible = false;
       models[id] = next;
       SIGHT_Y[id] = pack[id] ? pack[id].sightY : SIGHT_BASE[id];
@@ -1808,11 +1811,12 @@ function equip(id, instant = false) {
   gun.reloading = false;
   gun.burstLeft = 0;
   gun.equipDur = (FEEL[id] || FEEL.rifle).equip;
+  if (!instant) playGunAnim(id, 'draw', gun.equipDur);
   gun.switchEnd = instant ? 0 : time + gun.equipDur;
   gun.scopeLevel = 0; gun.ads = !W.scope && rmbHeld;
   gun.pendPitch = gun.pendYaw = 0;
   gun.nextFire = gun.switchEnd; // each weapon only waits for the switch animation
-  VM_ADS.set(0, -(SIGHT_Y[id] ?? 0.1) * vm.scale.y, ({ pistol: -0.46, cannon: -0.44, shotgun: -0.34, burst: -0.33 })[id] ?? -0.3); // sight in the middle of the screen; handguns held further out
+  VM_ADS.set(0, -(SIGHT_Y[id] ?? 0.1) * vm.scale.y, (({ pistol: -0.46, cannon: -0.44, shotgun: -0.34, burst: -0.33 })[id] ?? -0.3) - (settings.gunStyle === 'tactical' && id !== 'pistol' ? 0.14 : 0)); // sight in the middle of the screen; handguns held further out, the long Blender guns too so the stock stays low
   for (const [k, g] of Object.entries(models)) g.visible = k === id;
   muzzleFlash.position.z = models[id].userData.muzzle;
   muzzleFlash.position.y = models[id].position.y + 0.02;
@@ -1832,10 +1836,23 @@ function cycleWeapon(step) {
   }
 }
 
+// The Blender guns carry their own animations (fire, reload, inspect...): play one, stretched to take `dur` seconds.
+function playGunAnim(id, name, dur) {
+  const a = models[id]?.userData.anim;
+  const act = a && (a.actions[name] || (name === 'reloadempty' ? a.actions.reload : null));
+  if (!act) return;
+  for (const x of Object.values(a.actions)) if (x !== act) x.stop();
+  const len = act.getClip().duration;
+  act.reset(); act.setLoop(THREE.LoopOnce, 1); act.clampWhenFinished = false;
+  act.timeScale = dur ? len / dur : 1;
+  act.play();
+}
+
 function startReload() {
   if (W.melee || gun.reloading || gun.ammo[W.id] === W.mag || !player.alive || !(gun.reserve[W.id] > 0)) return;
   gun.reloading = true;
   gun.reloadEnd = time + W.reload / 1000;
+  playGunAnim(W.id, gun.ammo[W.id] === 0 ? 'reloadempty' : 'reload', W.reload / 1000);
   sfx.reload(W.id, W.reload);
   updateHud();
 }
@@ -2378,6 +2395,7 @@ function melee() {
   if (!heavy && !firing) return;
   if (heavy) gun.heavyHeld = true;
   gun.nextFire = time + (heavy ? W.heavyInterval : W.interval) / 1000;
+  if (heavy) playGunAnim(W.id, 'stab', W.heavyInterval / 1000);
   gun.swingT = gun.swingMax = heavy ? 0.42 : 0.28;
   gun.swingHeavy = heavy;
   gun.swingSide *= -1;
@@ -2409,8 +2427,7 @@ function melee() {
   burst(at, best.color, 10);
   burst(at, W.color, 6);
   showHitmarker(back);
-  sfx.blip(130, 0.09, 0.3, 'triangle');
-  sfx.shot(0.25, 2, 0.05);
+  sfx.stab();
 }
 
 const cantShoot = () => player.busy || match.over || (mode === 'demo' && match.phase === 'freeze');
@@ -2437,6 +2454,7 @@ function handleFire() {
   gun.shotHeld = true;
   if (W.burst) gun.burstLeft = bursting ? gun.burstLeft - 1 : W.burst - 1;
   gun.nextFire = time + ((W.burst && gun.burstLeft > 0 ? W.burstGap : W.interval) / 1000);
+  { const c = models[W.id]?.userData.anim?.actions.fire; if (c) playGunAnim(W.id, 'fire', Math.min(c.getClip().duration, Math.max(0.06, (W.burst ? W.burstGap : W.interval) / 1000))); }
   gun.ammo[W.id]--;
   player.shots = (player.shots || 0) + 1;
   const F = feelOf();
@@ -2493,7 +2511,7 @@ function handleFire() {
   if (hits.size) {
     player.hits = (player.hits || 0) + 1;
     showHitmarker(headAny);
-    sfx.blip(headAny ? 1600 : 1100, 0.04, 0.12);
+    sfx.hit(headAny);
   }
 
   gun.flashT = W.auto ? 0.04 : 0.07;
@@ -3036,8 +3054,7 @@ function explodeFx() {
   boom.position.copy(at).setY(3);
   scene.add(boom);
   fx.push({ obj: boom, kind: 'light', life: 0.9, max: 0.9, peak: 900 });
-  sfx.shot(2.2, 0.32, 1.4);
-  sfx.blip(45, 1.0, 0.5, 'sine');
+  sfx.boom(1.3);
   const shake = Math.max(0, 1 - player.pos.distanceTo(at) / 40);
   feel.shake = Math.max(feel.shake, shake * 0.9);
 }
@@ -4106,7 +4123,7 @@ function nadeFx(ty, p) {
   const h = hear(p, 90);
   if (ty === 'frag') {
     burst(p, 0xffa040, 40, 0.2); burst(p, 0xffffff, 12, 0.1);
-    sfx.shot(Math.max(0.2, h.vol * 1.6), 0.7, 0.55);
+    sfx.boom(Math.max(0.2, h.vol * 1.3), h.far);
   } else if (ty === 'flash') {
     burst(p, 0xffffff, 30, 0.16);
     sfx.shot(Math.max(0.15, h.vol * 1.1), 2.6, 0.2);
@@ -4560,6 +4577,7 @@ function tick(dt) {
       vm.rotation.z += s * 0.6 * gun.swingSide;
     }
   }
+  models[W.id]?.userData.anim?.mixer.update(dt); // the Blender guns' own animations
   gun.flashT -= dt;
   muzzleFlash.visible = gun.flashT > 0;
   muzzleFlash.rotation.z = Math.random() * Math.PI;

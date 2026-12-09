@@ -1,49 +1,36 @@
-// Neon Arena sound: everything is synthesized with Web Audio (no sound files).
-// Guns are layered (crack + body + thump + echo tail), with mechanical extras (shotgun pump,
-// sniper bolt). Other people's sounds are panned left/right and muffled with distance, so you
-// can tell where shots and footsteps come from.
+// Neon Arena sound: everything is synthesized (no sound files), but not live from oscillators.
+// When audio starts, each sound is rendered sample by sample into a few short buffers (4 random
+// variations each), the way a sound designer layers a gunshot: an instant crack, a blast of
+// filtered noise that darkens as it fades, a low boom, and the metal of the action ringing.
+// Playing a sound is then one buffer through a small "bus" (volume, distance muffle, pan) into
+// the room: each map sets its own echo (setSpace), so a shot in the steel hall rings and a shot
+// in the desert slaps back off the buildings. Footsteps follow the map's floor.
 
 export function createAudio(getVolume) {
-  let ctx, master, comp, dry, reverbIn, white;
+  let ctx, master, comp, dry, reverbIn, conv, sr = 48000;
+  let space = { indoor: false, size: 1, floor: 'hard', metal: 0 };
+  const lib = {}; // name -> [AudioBuffer variants]
 
   function init() {
     if (ctx) return ctx;
     ctx = new AudioContext({ latencyHint: 'interactive' });
+    sr = ctx.sampleRate;
     // Browsers suspend audio when the tab loses focus or the device changes; wake it back up.
     ctx.onstatechange = () => { if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {}); };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) ensure(); });
     addEventListener('pointerdown', ensure); addEventListener('keydown', ensure);
-    comp = ctx.createDynamicsCompressor(); // limiter: keeps loud moments from clipping or distorting
-    comp.threshold.value = -10;
-    comp.knee.value = 12;
-    comp.ratio.value = 10;
-    comp.attack.value = 0.003;
-    comp.release.value = 0.2;
+    comp = ctx.createDynamicsCompressor(); // limiter: keeps loud moments from clipping
+    comp.threshold.value = -8; comp.knee.value = 8; comp.ratio.value = 12; comp.attack.value = 0.002; comp.release.value = 0.25;
     master = ctx.createGain();
     master.gain.value = 0.8 * getVolume();
     comp.connect(master).connect(ctx.destination);
     dry = ctx.createGain();
     dry.connect(comp);
-    // Reverb: a convolver with a synthetic decaying-noise impulse = a big hard-walled space.
-    const len = Math.floor(ctx.sampleRate * 1.6);
-    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = ir.getChannelData(ch);
-      let lp = 0;
-      for (let i = 0; i < len; i++) { // smoothed noise: a soft room tail, not a hiss
-        lp += ((Math.random() * 2 - 1) - lp) * 0.25;
-        d[i] = lp * Math.pow(1 - i / len, 3.5) * (i < 400 ? i / 400 : 1);
-      }
-    }
-    const conv = ctx.createConvolver();
-    conv.buffer = ir;
+    conv = ctx.createConvolver();
     reverbIn = ctx.createGain();
-    reverbIn.gain.value = 0.2;
     reverbIn.connect(conv).connect(comp);
-    white = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-    const w = white.getChannelData(0);
-    for (let i = 0; i < w.length; i++) w[i] = Math.random() * 2 - 1;
-    // no constant background sound (rain and hum removed)
+    buildRoom();
+    render();
     return ctx;
   }
 
@@ -59,152 +46,252 @@ export function createAudio(getVolume) {
   }
   const num = (v, d = 0) => (Number.isFinite(v) ? v : d);
 
-  // A sound "bus": pan + distance muffle, then dry out and a little into the reverb.
-  function bus({ vol = 1, pan = 0, far = 0, wet = 0.25, ttl = 2500 } = {}) {
+  // ------------------------------------------------------------ the room
+  // Indoor: a dense tail whose length grows with the room (the steel hall rings longer). Outdoor: a few
+  // distinct slap-back echoes off buildings, then a long, quiet, dark tail rolling away.
+  function buildRoom() {
+    const indoor = space.indoor, len = Math.floor(sr * (indoor ? 0.7 + 0.6 * space.size : 2.6));
+    const ir = ctx.createBuffer(2, len, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      let lp = 0;
+      const k = indoor ? 0.35 + 0.25 * space.metal : 0.12; // brighter tail in hard metal rooms
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        lp += ((Math.random() * 2 - 1) - lp) * k;
+        const decay = indoor ? Math.exp(-t * (6.5 / (0.6 + space.size))) : Math.exp(-t * 2.2) * 0.35;
+        d[i] = lp * decay * Math.min(1, t / 0.012);
+      }
+      if (!indoor) { // slap-back echoes: each a short dull copy of the shot, later and softer
+        for (const [at, g] of [[0.09, 0.5], [0.17, 0.35], [0.26, 0.28], [0.41, 0.18], [0.63, 0.12]]) {
+          const s0 = Math.floor((at + (ch ? 0.013 : 0) + Math.random() * 0.01) * sr);
+          let l = 0;
+          for (let i = 0; i < sr * 0.05 && s0 + i < len; i++) { l += ((Math.random() * 2 - 1) - l) * 0.2; d[s0 + i] += l * g * Math.exp(-i / (sr * 0.012)); }
+        }
+      }
+    }
+    conv.buffer = ir;
+    reverbIn.gain.value = indoor ? 0.32 + 0.12 * space.size : 0.38;
+  }
+
+  // ------------------------------------------------------------ tiny DSP kit (runs once, into buffers)
+  function biquad() { // RBJ filter; set() may be called every few samples for sweeps
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0, b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    return {
+      set(type, f, q = 0.707) {
+        const w = 2 * Math.PI * Math.min(f, sr * 0.45) / sr, c = Math.cos(w), al = Math.sin(w) / (2 * q), a0 = 1 + al;
+        if (type === 'lp') { b0 = (1 - c) / 2; b1 = 1 - c; b2 = b0; }
+        else if (type === 'hp') { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = b0; }
+        else { b0 = al; b1 = 0; b2 = -al; } // band-pass
+        b0 /= a0; b1 /= a0; b2 /= a0; a1 = (-2 * c) / a0; a2 = (1 - al) / a0;
+        return this;
+      },
+      run(x) { const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; },
+    };
+  }
+  const rnd = () => Math.random() * 2 - 1;
+  const jit = (v, k = 0.08) => v * (1 + rnd() * k);
+  function finish(d, peak = 0.9, drive = 0) { // soft-clip for loudness, then normalise
+    let m = 0;
+    if (drive) { const n = Math.tanh(drive); for (let i = 0; i < d.length; i++) d[i] = Math.tanh(d[i] * drive) / n; }
+    for (let i = 0; i < d.length; i++) m = Math.max(m, Math.abs(d[i]));
+    if (m > 0) for (let i = 0; i < d.length; i++) d[i] *= peak / m;
+    const fade = Math.min(d.length, Math.floor(sr * 0.01)); // no click at the end
+    for (let i = 0; i < fade; i++) d[d.length - 1 - i] *= i / fade;
+    return d;
+  }
+  // Metal ringing: a short tick of noise into a few sharp resonances (inharmonic = sounds like a part, not a note).
+  function ring(d, at, freqs, gain, decay = 0.04, q = 30) {
+    const fs = freqs.map((f) => biquad().set('bp', jit(f, 0.05), q)), s0 = Math.floor(at * sr), n = Math.floor((decay * 5 + 0.01) * sr);
+    for (let i = 0; i < n && s0 + i < d.length; i++) {
+      const x = i < sr * 0.0015 ? rnd() : 0;
+      let y = 0;
+      for (const f of fs) y += f.run(x);
+      d[s0 + i] += y * gain * 14 * Math.exp(-i / (decay * sr));
+    }
+  }
+  // A burst of filtered noise. sweep: cutoff glides from f to f2 over `tau * 3`.
+  function burst(d, at, { type = 'lp', f = 1000, f2 = f, q = 0.7, gain = 1, tau = 0.05, attack = 0.0003, dur = tau * 6 }) {
+    const flt = biquad().set(type, f, q), s0 = Math.floor(at * sr), n = Math.floor(dur * sr);
+    for (let i = 0; i < n && s0 + i < d.length; i++) {
+      const t = i / sr;
+      if ((i & 15) === 0 && f2 !== f) flt.set(type, f * Math.pow(f2 / f, Math.min(1, t / (tau * 3))), q);
+      d[s0 + i] += flt.run(rnd()) * gain * Math.exp(-t / tau) * Math.min(1, t / attack);
+    }
+  }
+  function tone(d, at, { f = 60, f2 = f, gain = 0.5, tau = 0.03 }) { // a short low push, not a note
+    const s0 = Math.floor(at * sr), n = Math.floor(tau * 6 * sr);
+    let ph = 0;
+    for (let i = 0; i < n && s0 + i < d.length; i++) {
+      const t = i / sr;
+      ph += (2 * Math.PI * (f2 + (f - f2) * Math.exp(-t / tau))) / sr;
+      d[s0 + i] += Math.sin(ph) * gain * Math.exp(-t / tau) * Math.min(1, t / 0.001);
+    }
+  }
+  function make(name, len, count, fill, peak = 0.9, drive = 0) {
+    lib[name] = [];
+    for (let v = 0; v < count; v++) {
+      const b = ctx.createBuffer(1, Math.floor(len * sr), sr), d = b.getChannelData(0);
+      fill(d, v);
+      finish(d, peak, drive);
+      lib[name].push(b);
+    }
+  }
+
+  // ------------------------------------------------------------ the sounds
+  // crack: [gain, hp Hz, tau]  blast: [gain, from Hz, to Hz, tau]  boom: [gain, lp Hz, tau]  push: [Hz, gain, tau]
+  // mech: [delay, [ring Hz...], gain]  drive: soft-clip amount
+  const GUNS = {
+    rifle:   { len: 0.6, crack: [0.9, 2500, 0.004], blast: [1.0, 7000, 700, 0.04], boom: [1.1, 190, 0.11], push: [68, 0.5, 0.03], mech: [0.05, [2300, 3900, 6100], 0.22], drive: 2.4 },
+    burst:   { len: 0.65, crack: [0.9, 2200, 0.005], blast: [1.1, 6000, 520, 0.05], boom: [1.2, 170, 0.14], push: [60, 0.55, 0.035], mech: [0.055, [1900, 3300, 5200], 0.24], drive: 2.8 },
+    smg:     { len: 0.45, crack: [0.7, 3000, 0.0035], blast: [0.9, 6500, 950, 0.028], boom: [0.7, 230, 0.07], push: [90, 0.4, 0.02], mech: [0.03, [2800, 4500, 7300], 0.2], drive: 2.1 },
+    pistol:  { len: 0.5, crack: [0.85, 2800, 0.004], blast: [0.95, 6500, 900, 0.034], boom: [0.8, 210, 0.09], push: [82, 0.45, 0.025], mech: [0.025, [2500, 4200, 7000], 0.3], drive: 2.2 },
+    sniper:  { len: 1.3, crack: [1.0, 2000, 0.008], blast: [1.2, 8000, 380, 0.08], boom: [1.6, 120, 0.32], push: [48, 0.7, 0.06], drive: 3.2 },
+    shotgun: { len: 1.1, crack: [0.6, 1800, 0.006], blast: [1.3, 4500, 300, 0.09], boom: [1.7, 110, 0.28], push: [46, 0.75, 0.06], drive: 3.4 },
+    cannon:  { len: 1.2, crack: [0.7, 1500, 0.007], blast: [1.3, 3500, 260, 0.1], boom: [1.8, 95, 0.33], push: [40, 0.8, 0.08], mech: [0.08, [900, 1500, 2600], 0.25], drive: 3.4 },
+  };
+  function render() {
+    const t0 = performance.now();
+    for (const [id, r] of Object.entries(GUNS)) make('gun_' + id, r.len, 4, (d) => {
+      burst(d, 0, { type: 'hp', f: jit(r.crack[1]), q: 0.6, gain: r.crack[0], tau: r.crack[2], dur: 0.03 });
+      burst(d, 0, { type: 'lp', f: jit(r.blast[1]), f2: r.blast[2], q: 0.9, gain: r.blast[0], tau: jit(r.blast[3]), attack: 0.0006 });
+      burst(d, 0, { type: 'lp', f: jit(r.boom[1]), q: 1.1, gain: r.boom[0] * 7, tau: jit(r.boom[2]), attack: 0.002 });
+      tone(d, 0, { f: jit(r.push[0]) * 1.8, f2: r.push[0], gain: r.push[1], tau: r.push[2] });
+      if (r.mech) ring(d, jit(r.mech[0], 0.15), r.mech[1], r.mech[2], 0.035);
+    }, 0.95, r.drive);
+    make('gun_bow', 0.5, 4, (d) => { // string release: a dull twang and the arrow's whip
+      const f = jit(105);
+      for (let i = 0; i < d.length; i++) { const t = i / sr; d[i] += (Math.sin(2 * Math.PI * f * t) + 0.5 * Math.sin(4 * Math.PI * f * t + 1) + 0.25 * Math.sin(6.1 * Math.PI * f * t)) * 0.5 * Math.exp(-t / 0.07) * Math.min(1, t / 0.001); }
+      burst(d, 0, { type: 'bp', f: 900, f2: 3500, q: 1.4, gain: 0.8, tau: 0.04, attack: 0.01 });
+      burst(d, 0, { type: 'lp', f: 300, q: 1, gain: 3, tau: 0.03 });
+    });
+    // Mechanical parts for reloads, pumps and bolts.
+    make('click', 0.15, 4, (d) => { ring(d, 0, [3200, 5400, 7800], 0.6, 0.02); burst(d, 0, { type: 'hp', f: 4000, gain: 0.4, tau: 0.002, dur: 0.01 }); });
+    make('clack', 0.25, 4, (d) => { ring(d, 0, [1400, 2600, 4100], 0.7, 0.035); burst(d, 0, { type: 'lp', f: 500, gain: 2.5, tau: 0.015 }); burst(d, 0, { type: 'hp', f: 2500, gain: 0.5, tau: 0.003, dur: 0.01 }); });
+    make('slide', 0.25, 4, (d) => { burst(d, 0, { type: 'bp', f: 1400, f2: 3200, q: 2.2, gain: 0.9, tau: 0.05, attack: 0.025 }); ring(d, 0.06 + Math.random() * 0.03, [2700, 4400], 0.25, 0.02); });
+    make('thunk', 0.25, 4, (d) => { burst(d, 0, { type: 'lp', f: 380, gain: 3, tau: 0.03 }); ring(d, 0.002, [850, 1700, 3100], 0.45, 0.03); });
+    make('cloth', 0.35, 4, (d) => { burst(d, 0, { type: 'bp', f: 700, f2: 1300, q: 0.8, gain: 0.5, tau: 0.06, attack: 0.04 }); }, 0.5);
+    make('tink', 0.35, 4, (d) => { ring(d, 0, [5300, 7700, 9900], 0.5, 0.06, 60); ring(d, 0.09 + Math.random() * 0.05, [5300, 7700], 0.2, 0.04, 60); }, 0.6);
+    // Hits: a meaty thwack on the body, a bright metallic tick on the head; the kill confirm is a low double knock.
+    make('hit', 0.18, 3, (d) => { burst(d, 0, { type: 'lp', f: 900, f2: 250, gain: 1.4, tau: 0.03 }); burst(d, 0, { type: 'bp', f: 2200, q: 1.5, gain: 0.6, tau: 0.006 }); });
+    make('head', 0.3, 3, (d) => { ring(d, 0, [2900, 4600, 6800], 0.8, 0.05, 40); burst(d, 0, { type: 'lp', f: 900, gain: 1, tau: 0.02 }); });
+    make('kill', 0.45, 2, (d) => { for (const at of [0, 0.085]) { burst(d, at, { type: 'lp', f: 600, gain: 2.5, tau: 0.03 }); ring(d, at, [1250, 2500, 3750], 0.5, 0.06, 50); } });
+    make('stab', 0.3, 3, (d) => { burst(d, 0, { type: 'lp', f: 700, f2: 200, gain: 2, tau: 0.04 }); burst(d, 0.01, { type: 'bp', f: 3000, q: 1, gain: 0.5, tau: 0.02 }); });
+    // Explosions and grenades: a crack, a long rolling blast and a deep boom.
+    make('boom', 2.6, 2, (d) => {
+      burst(d, 0, { type: 'hp', f: 1500, gain: 0.8, tau: 0.01 });
+      burst(d, 0, { type: 'lp', f: 4000, f2: 120, gain: 1.4, tau: 0.25, attack: 0.002 });
+      burst(d, 0, { type: 'lp', f: 70, q: 1.2, gain: 14, tau: 0.6, attack: 0.01 });
+      tone(d, 0, { f: 70, f2: 32, gain: 0.8, tau: 0.25 });
+      for (let i = 0; i < 6; i++) burst(d, 0.15 + Math.random() * 0.9, { type: 'bp', f: 600 + Math.random() * 2000, q: 2, gain: 0.08, tau: 0.03 }); // debris
+    }, 0.95, 2.5);
+    make('pop', 0.6, 2, (d) => { burst(d, 0, { type: 'hp', f: 2500, gain: 1, tau: 0.006 }); burst(d, 0, { type: 'lp', f: 3000, f2: 300, gain: 1, tau: 0.06 }); }, 0.9, 2);
+    make('hiss', 1.4, 2, (d) => { burst(d, 0, { type: 'hp', f: 2500, gain: 0.6, tau: 0.5, attack: 0.05 }); burst(d, 0, { type: 'lp', f: 300, gain: 2, tau: 0.05 }); }, 0.7);
+    make('whoosh', 0.35, 3, (d) => { burst(d, 0, { type: 'bp', f: 500, f2: 2600, q: 1.6, gain: 1, tau: 0.06, attack: 0.08 }); }, 0.7);
+    renderSteps();
+    console.info(`audio: rendered in ${Math.round(performance.now() - t0)} ms`);
+  }
+  // Footsteps for the map's floor: hard (concrete, asphalt, tile), metal (steel decks) or sand.
+  function renderSteps() {
+    const fl = space.floor;
+    make('step', 0.25, 6, (d) => {
+      burst(d, 0, { type: 'lp', f: fl === 'sand' ? 180 : 260, gain: fl === 'sand' ? 1.6 : 3, tau: 0.022, attack: 0.002 }); // heel
+      if (fl === 'sand') for (let i = 0; i < 14; i++) burst(d, 0.005 + Math.random() * 0.07, { type: 'bp', f: 2500 + Math.random() * 4000, q: 3, gain: 0.25, tau: 0.003, dur: 0.01 }); // grit
+      else burst(d, 0.012 + Math.random() * 0.02, { type: 'bp', f: jit(fl === 'tile' ? 3200 : 2000, 0.2), q: 1.2, gain: 0.35, tau: 0.018 }); // toe scuff
+      if (fl === 'tile') burst(d, 0, { type: 'hp', f: 3500, gain: 0.4, tau: 0.002, dur: 0.01 });
+      if (fl === 'metal') ring(d, 0, [420, 1150, 2350], 0.25, 0.05, 25);
+    }, 0.8);
+  }
+
+  // A sound "bus": volume, distance muffle and pan, then dry out and into the room.
+  function bus({ vol = 1, pan = 0, far = 0, wet = 0.25, ttl = 3000 } = {}) {
     vol = num(vol, 1); pan = num(pan); far = Math.max(0, Math.min(1, num(far)));
     ensure();
     const g = ctx.createGain();
     g.gain.value = vol;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 18000 * Math.pow(0.08, far); // far away = muffled
+    lp.frequency.value = 18000 * Math.pow(0.06, far); // far away = muffled
     const p = ctx.createStereoPanner();
-    p.pan.value = Math.max(-1, Math.min(1, pan));
+    p.pan.value = Math.max(-1, Math.min(1, pan)) * 0.85;
     g.connect(lp).connect(p);
-    p.connect(dry);
+    const dg = ctx.createGain();
+    dg.gain.value = 1 - far * 0.55; // far sounds are mostly room
+    p.connect(dg).connect(dry);
     const send = ctx.createGain();
-    send.gain.value = Math.min(0.5, wet + far * 0.35);
+    send.gain.value = Math.min(0.9, wet + far * 0.5);
     p.connect(send).connect(reverbIn);
-    setTimeout(() => { try { g.disconnect(); lp.disconnect(); p.disconnect(); send.disconnect(); } catch {} }, ttl); // free nodes
+    setTimeout(() => { try { g.disconnect(); lp.disconnect(); p.disconnect(); dg.disconnect(); send.disconnect(); } catch {} }, ttl);
     return g;
   }
-
-  // Noise burst through a filter, with a fast attack and exponential decay.
-  function noise(out, t, { type = 'bandpass', freq = 1000, q = 1, gain = 0.5, attack = 0.002, decay = 0.1, rate = 1, sweepTo = null }) {
+  // Play one variation of a rendered sound.
+  function play(name, out, at = 0, rate = 1, gain = 1) {
+    const list = lib[name];
+    if (!list) return;
     const s = ctx.createBufferSource();
-    s.buffer = white;
-    s.playbackRate.value = rate;
-    const f = ctx.createBiquadFilter();
-    f.type = type;
-    f.frequency.setValueAtTime(freq, t);
-    if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + decay);
-    f.Q.value = q;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain, t + attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
-    s.connect(f).connect(g).connect(out);
-    s.start(t, Math.random() * 0.5);
-    s.stop(t + attack + decay + 0.05);
+    s.buffer = list[Math.floor(Math.random() * list.length)];
+    s.playbackRate.value = rate * (0.97 + Math.random() * 0.06);
+    let node = s;
+    if (gain !== 1) { const g = ctx.createGain(); g.gain.value = gain; s.connect(g); node = g; }
+    node.connect(out);
+    s.start(ctx.currentTime + at);
   }
-  // Pitched thump (sine sweep), e.g. the low "boom" of a gunshot.
-  function thump(out, t, { from = 150, to = 45, gain = 0.6, decay = 0.15, type = 'sine' }) {
-    const o = ctx.createOscillator();
-    o.type = type;
-    o.frequency.setValueAtTime(from, t);
-    o.frequency.exponentialRampToValueAtTime(to, t + decay);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
-    o.connect(g).connect(out);
-    o.start(t);
-    o.stop(t + decay + 0.05);
-  }
-  // Soft saturation curve, gives gunshots grit.
-  let curve;
-  function gritCurve() {
-    if (!curve) {
-      const n = 1024;
-      curve = new Float32Array(n);
-      for (let i = 0; i < n; i++) { const x = (i / n) * 2 - 1; curve[i] = Math.tanh(x * 3); }
-    }
-    return curve;
-  }
-
-  // Per-weapon recipes: crack (high snap), body (mid punch), thump (low end), tail (echo).
-  const GUNS = {
-    rifle:   { crack: [3200, 0.035, 0.5], body: [950, 0.11, 0.7], thump: [140, 45, 0.55, 0.12], tail: [700, 0.28, 0.12] },
-    pistol:  { crack: [3800, 0.03, 0.45], body: [1400, 0.07, 0.55], thump: [190, 70, 0.4, 0.08], tail: [900, 0.2, 0.08] },
-    cannon:  { crack: [2600, 0.045, 0.7], body: [620, 0.2, 0.9], thump: [110, 32, 0.9, 0.28], tail: [500, 0.55, 0.2], sub: [70, 26, 0.8, 0.45], wet: 0.22 },
-    shotgun: { crack: [2200, 0.05, 0.6], body: [520, 0.24, 1.0], thump: [95, 30, 1.0, 0.3], tail: [450, 0.6, 0.22], sub: [75, 26, 0.9, 0.5], wet: 0.22 },
-    smg:     { crack: [3600, 0.025, 0.4], body: [1200, 0.06, 0.5], thump: [170, 60, 0.35, 0.07], tail: [800, 0.18, 0.08] },
-    burst:   { crack: [3000, 0.03, 0.45], body: [900, 0.09, 0.6], thump: [130, 45, 0.45, 0.1], tail: [650, 0.25, 0.1] },
-    bow:     { crack: [1800, 0.02, 0.15], body: [420, 0.12, 0.5], thump: [260, 90, 0.5, 0.14], tail: [1200, 0.12, 0.05], wet: 0.08 }, // a string twang
-    sniper:  { crack: [4200, 0.06, 1.0], body: [800, 0.22, 0.9], thump: [90, 28, 1.0, 0.45], tail: [600, 1.3, 0.3], sub: [60, 20, 1.2, 0.8], wet: 0.34 },
-  };
 
   function gun(id, opts = {}) {
     if (!ctx) return;
-    const r = GUNS[id] || GUNS.rifle;
-    const t = ctx.currentTime;
-    const vol = opts.vol ?? 1;
-    if (vol < 0.02 || !allow((opts.far || 0) > 0.3 ? 8 : 16)) return;
-    const out = bus({ vol: vol * 0.85, pan: opts.pan || 0, far: opts.far || 0, wet: r.wet ?? 0.16, ttl: 3500 });
-    const jitter = 0.94 + Math.random() * 0.12;
-    noise(out, t, { type: 'highpass', freq: r.crack[0] * jitter, q: 0.7, gain: r.crack[2], decay: r.crack[1] });
-    const body = ctx.createWaveShaper(); // the body layer gets a little distortion for grit
-    body.curve = gritCurve();
-    body.connect(out);
-    noise(body, t, { type: 'bandpass', freq: r.body[0] * jitter, q: 0.9, gain: r.body[2], decay: r.body[1], sweepTo: r.body[0] * 0.5 });
-    thump(out, t, { from: r.thump[0] * jitter, to: r.thump[1], gain: r.thump[2], decay: r.thump[3] });
-    if (r.sub) thump(out, t, { from: r.sub[0], to: r.sub[1], gain: r.sub[2], decay: r.sub[3] }); // chest-thump
-    noise(out, t + 0.01, { type: 'lowpass', freq: r.tail[0], q: 0.5, gain: r.tail[2], attack: 0.02, decay: r.tail[1] });
-    if (!opts.far || opts.far < 0.6) mechanics(id, out, t);
+    const vol = opts.vol ?? 1, far = opts.far || 0;
+    if (vol < 0.02 || !allow(far > 0.3 ? 8 : 16)) return;
+    const out = bus({ vol: vol * 0.9, pan: opts.pan || 0, far, wet: id === 'bow' ? 0.06 : space.indoor ? 0.3 : 0.22, ttl: 3500 });
+    play('gun_' + (GUNS[id] || id === 'bow' ? id : 'rifle'), out);
+    if (far < 0.6) mechanics(id, out);
+  }
+  // Shotgun pump, sniper bolt, a shell bouncing on the floor.
+  function mechanics(id, out) {
+    if (id === 'shotgun') { play('slide', out, 0.3, 0.8, 0.7); play('clack', out, 0.42, 0.9, 0.8); }
+    else if (id === 'sniper') { play('clack', out, 0.45, 1, 0.6); play('slide', out, 0.55, 1.1, 0.5); play('slide', out, 0.72, 0.95, 0.5); play('clack', out, 0.85, 1.1, 0.6); }
+    else if (id !== 'bow' && Math.random() < 0.6) play('tink', out, 0.3 + Math.random() * 0.2, 1, 0.12);
   }
 
-  // Shotgun pump, sniper bolt, a shell hitting the floor.
-  function mechanics(id, out, t) {
-    const click = (at, freq, gain = 0.25, decay = 0.03) => noise(out, t + at, { type: 'bandpass', freq, q: 4, gain, decay });
-    if (id === 'shotgun') { click(0.32, 1800, 0.3, 0.05); click(0.36, 900, 0.25, 0.06); click(0.5, 2200, 0.3, 0.04); click(0.54, 1100, 0.25, 0.05); }
-    else if (id === 'sniper') { click(0.5, 2600, 0.25); click(0.62, 1600, 0.2, 0.05); click(0.82, 1900, 0.22); click(0.9, 2800, 0.25); }
-    else if (id === 'rifle' || id === 'pistol' || id === 'cannon' || id === 'smg' || id === 'burst') {
-      if (Math.random() < 0.6) click(0.25 + Math.random() * 0.15, 5200 + Math.random() * 1500, 0.06, 0.04); // brass tink
-    }
-  }
-
-  // Footsteps: soft thud + scuff. kind: 'walk' | 'sprint' | 'land'
   function step(opts = {}) {
     if (!ctx) return;
     const vol = opts.vol ?? 1;
     if (vol < 0.02 || !allow(10)) return;
-    const t = ctx.currentTime;
-    const out = bus({ vol, pan: opts.pan || 0, far: opts.far || 0, wet: 0.06, ttl: 800 });
     const k = opts.kind || 'walk';
-    const loud = k === 'sprint' ? 1.3 : k === 'land' ? 1.6 : 1;
-    const p = 0.85 + Math.random() * 0.3;
-    thump(out, t, { from: (k === 'land' ? 120 : 170) * p, to: 60, gain: 0.35 * loud, decay: k === 'land' ? 0.12 : 0.06 });
-    noise(out, t, { type: 'bandpass', freq: 420 * p, q: 1.2, gain: 0.28 * loud, decay: 0.07 });
-    noise(out, t + 0.012, { type: 'highpass', freq: 2500 * p, q: 0.7, gain: 0.06 * loud, decay: 0.05 }); // scuff
+    const out = bus({ vol: vol * (k === 'sprint' ? 1.25 : k === 'land' ? 1.6 : 1), pan: opts.pan || 0, far: opts.far || 0, wet: 0.08, ttl: 800 });
+    play('step', out, 0, k === 'land' ? 0.8 : 1);
+    if (k === 'land') play('cloth', out, 0, 1, 0.5);
   }
 
   // Reloads: magazine out, magazine in, charging handle / slide.
   function reload(id, ms) {
     if (!ctx) return;
-    const t = ctx.currentTime, s = ms / 1000;
-    const out = bus({ vol: 0.9, wet: 0.05 });
-    const click = (at, freq, gain = 0.3, decay = 0.04, q = 3) => noise(out, t + at, { type: 'bandpass', freq, q, gain, decay });
+    const s = ms / 1000;
+    const out = bus({ vol: 0.85, wet: 0.06, ttl: ms + 1000 });
     if (id === 'shotgun') {
-      for (let i = 0; i < 4; i++) { click(0.2 + i * (s - 0.5) / 4, 1300, 0.25, 0.05); click(0.24 + i * (s - 0.5) / 4, 700, 0.2, 0.06); }
-      click(s - 0.2, 1800, 0.3, 0.05); click(s - 0.12, 900, 0.3, 0.06);
+      const n = 4;
+      for (let i = 0; i < n; i++) { const at = 0.2 + (i * (s - 0.55)) / n; play('thunk', out, at, 1.1, 0.6); play('click', out, at + 0.03, 0.8, 0.4); }
+      play('slide', out, s - 0.28, 0.8, 0.7); play('clack', out, s - 0.14, 0.9, 0.8);
     } else if (id === 'sniper') {
-      click(0.15, 2400); click(0.3, 1500, 0.25, 0.06); click(s * 0.55, 900, 0.35, 0.06); click(s * 0.8, 2600); click(s * 0.9, 1700, 0.3, 0.05);
+      play('clack', out, 0.12, 1, 0.6); play('slide', out, 0.22); play('click', out, s * 0.45, 0.9);
+      play('thunk', out, s * 0.58, 1, 0.8); play('slide', out, s * 0.78, 1.05); play('clack', out, s * 0.9, 1.1, 0.7);
+    } else if (id === 'bow') {
+      play('cloth', out, 0.1); play('slide', out, s * 0.6, 0.7, 0.4);
     } else {
-      click(0.1, 1900); click(0.14, 1100, 0.2, 0.06);            // mag out
-      noise(out, t + 0.18, { type: 'bandpass', freq: 600, q: 0.8, gain: 0.08, decay: 0.15 }); // cloth
-      click(s * 0.6, 850, 0.4, 0.06); click(s * 0.62, 1600, 0.25); // mag in
-      click(s * 0.85, 2300, 0.3); click(s * 0.9, 1300, 0.25, 0.05); // charge
+      const small = id === 'pistol';
+      play('click', out, 0.08, small ? 1.2 : 1); play('slide', out, 0.12, small ? 1.3 : 1, 0.5); // mag release, mag out
+      play('cloth', out, 0.25, 1, 0.6);
+      play('thunk', out, s * 0.58, small ? 1.3 : 1); play('click', out, s * 0.6, 1.1, 0.7); // mag in
+      play('slide', out, s * 0.8, small ? 1.4 : 1); play('clack', out, s * 0.9, small ? 1.3 : 1); // charging handle / slide forward
     }
   }
 
   function equip() {
     if (!ctx) return;
-    const t = ctx.currentTime;
-    const out = bus({ vol: 0.6, wet: 0.03 });
-    noise(out, t, { type: 'bandpass', freq: 1100, q: 0.8, gain: 0.12, attack: 0.02, decay: 0.12 }); // cloth
-    noise(out, t + 0.12, { type: 'bandpass', freq: 2400, q: 4, gain: 0.2, decay: 0.03 });           // click
+    const out = bus({ vol: 0.6, wet: 0.04 });
+    play('cloth', out); play('click', out, 0.12, 0.9, 0.6);
   }
 
-  // Simple tones for UI and alerts.
+  // UI and alert tones.
   function blip(freq, dur = 0.06, vol = 0.2, type = 'square') {
     if (!ctx) return;
     ensure();
@@ -224,43 +311,25 @@ export function createAudio(getVolume) {
     o.onended = () => { try { lpf.disconnect(); g.disconnect(); } catch {} };
   }
 
-  // Generic noisy bang (explosions, knife hits). len = how long it rings out.
+  // Generic noisy bang (older calls): picked by pitch and length.
   function shot(vol = 1, pitch = 1, len = 0.14) {
     if (!ctx || vol < 0.02) return;
-    const t = ctx.currentTime;
-    const out = bus({ vol, wet: 0.2, ttl: 3500 });
-    noise(out, t, { type: 'lowpass', freq: 5000 * pitch, q: 0.5, gain: 0.5, decay: len, sweepTo: 300 });
-    thump(out, t, { from: 160 * pitch, to: 40, gain: 0.6, decay: len * 0.8 });
+    const out = bus({ vol: vol * 0.8, wet: 0.3, ttl: 3500 });
+    if (len >= 0.4 && pitch < 1.5) play('boom', out, 0, pitch < 0.5 ? 0.85 : 1);
+    else if (pitch >= 3.5) play('hiss', out);
+    else play('pop', out, 0, Math.min(1.4, 0.6 + pitch * 0.25));
   }
+  function boom(vol = 1, far = 0) { if (!ctx || vol < 0.02) return; play('boom', bus({ vol, far, wet: 0.35, ttl: 4000 })); }
+  function hit(head) { if (!ctx) return; play(head ? 'head' : 'hit', bus({ vol: head ? 0.5 : 0.55, wet: 0.02, ttl: 600 })); }
+  function kill(head) { if (!ctx) return; const out = bus({ vol: 0.55, wet: 0.05, ttl: 900 }); play('kill', out); if (head) play('head', out, 0.02, 1.15, 0.6); }
+  function stab() { if (!ctx) return; play('stab', bus({ vol: 0.8, wet: 0.05, ttl: 600 })); }
+  function tink(vol = 0.1) { if (!ctx || vol < 0.01) return; play('tink', bus({ vol, wet: 0.05, ttl: 700 })); }
+  function whoosh(heavy) { if (!ctx) return; play('whoosh', bus({ vol: heavy ? 0.7 : 0.5, wet: 0.04, ttl: 700 }), 0, heavy ? 0.75 : 1); }
 
-  function whoosh(heavy) {
-    if (!ctx) return;
-    const t = ctx.currentTime, len = heavy ? 0.3 : 0.18;
-    const out = bus({ vol: 1, wet: 0.05 });
-    noise(out, t, { type: 'bandpass', freq: 700, q: 1.5, gain: 0.3, attack: len * 0.4, decay: len * 0.6, sweepTo: heavy ? 2200 : 3200 });
-  }
-
-  // Background: steady rain + a low breathing city hum.
-  function ambience() {
-    const long = ctx.createBuffer(2, ctx.sampleRate * 4, ctx.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = long.getChannelData(ch);
-      let last = 0;
-      for (let i = 0; i < d.length; i++) { last = last * 0.6 + (Math.random() * 2 - 1) * 0.4; d[i] = last; }
-    }
-    const src = ctx.createBufferSource(); src.buffer = long; src.loop = true;
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 400;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4500;
-    const rg = ctx.createGain(); rg.gain.value = 0.06;
-    src.connect(hp).connect(lp).connect(rg).connect(master);
-    src.start();
-    const hum = ctx.createGain(); hum.gain.value = 0.03;
-    const hlp = ctx.createBiquadFilter(); hlp.type = 'lowpass'; hlp.frequency.value = 220;
-    for (const f of [55, 55.35, 82.4]) {
-      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
-      o.connect(hlp); o.start();
-    }
-    hlp.connect(hum).connect(master);
+  // The map's acoustics. indoor: roofed. size: 0 (tight offices) to 1 (a big hall). floor: hard | tile | metal | sand.
+  function setSpace(s) {
+    space = { ...space, ...s };
+    if (ctx) { buildRoom(); renderSteps(); }
   }
 
   // One bad call must never break the game or the sound system.
@@ -273,7 +342,7 @@ export function createAudio(getVolume) {
   return {
     init,
     setVolume(v) { if (master) master.gain.value = 0.8 * v; },
-    ...safe({ gun, step, reload, equip, blip, shot, whoosh }),
+    ...safe({ gun, step, reload, equip, blip, shot, boom, hit, kill, stab, tink, whoosh, setSpace }),
     // Compatibility with older calls: weapon(w, vol) plays that gun's sound.
     weapon(w, vol = 1, pan = 0, far = 0) { safe({ gun }).gun(w.id, { vol, pan, far }); },
   };

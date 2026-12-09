@@ -1,4 +1,8 @@
-// First-person gun models. Two sets, picked in the menu ("Gun set"):
+// First-person gun models. Three sets, picked in the menu ("Gun set"):
+//   tactical (default) realistic guns made in Blender (the weapon pack in BlenderEnviornments/WeaponPack, re-exported
+//            small by tools/blender/shrink_weapons.py into models/guns3): VX4 carbine, KR47 rifle, MX9 SMG, LR7
+//            sniper, P9 pistol and a combat knife, each rigged with fire / reload / inspect animations. Guns the
+//            pack has no model for (shotgun, hand cannon) use the classic ones.
 //   classic  Quaternius's "Ultimate Gun Pack" (CC0, https://quaternius.itch.io), wearing the game's own textured
 //            gunmetal, steel, polymer and wood, with a thin light strip in the weapon's colour.
 //   future   niko-3d-models' "Free futuristic weapon assets" (https://niko-3d-models.itch.io): armour panels, a dark
@@ -8,12 +12,16 @@
 import * as THREE from 'three';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
-export const GUN_STYLES = [{ id: 'classic', name: 'Classic' }, { id: 'future', name: 'Futuristic' }];
+const draco = new DRACOLoader().setDecoderPath(import.meta.resolve ? import.meta.resolve('three/addons/libs/draco/gltf/') : '/three/examples/jsm/libs/draco/gltf/');
+
+export const GUN_STYLES = [{ id: 'tactical', name: 'Tactical' }, { id: 'classic', name: 'Classic' }, { id: 'future', name: 'Futuristic' }];
 
 // optic: a red-dot ring on top (classic) / an on-screen dot while aiming. flip: the model faces backwards in its pack.
 // wood: the dark furniture of this gun is wood.
 const PACKS = {
+  tactical: { rifle: { thick: 1.4 }, burst: { thick: 1.4 }, smg: { optic: true, thick: 1.4 }, sniper: { thick: 1.35 }, pistol: { thick: 1.25 }, knife: { thick: 1.2 } },
   classic: {
     rifle: { file: 'AssaultRifle2_1', optic: true }, burst: { file: 'AssaultRifle2_3', optic: true },
     smg: { file: 'SubmachineGun_3', optic: true }, shotgun: { file: 'Shotgun_1', wood: true },
@@ -39,6 +47,7 @@ const glowMat = (c, k = 1.5) => new THREE.MeshBasicMaterial({ color: new THREE.C
 const files = {};
 const loadFile = (style, id) => (files[style + id] ??= style === 'classic'
   ? new OBJLoader().loadAsync(`./models/guns/${PACKS.classic[id].file}.obj`)
+  : style === 'tactical' ? new GLTFLoader().setDRACOLoader(draco).loadAsync(`./models/guns3/${id}.glb`)
   : new GLTFLoader().loadAsync(`./models/guns2/${id}.glb`).then((g) => g.scene));
 
 // Texture coordinates for a model that has none: each face is projected along the axis it faces most (like wrapping
@@ -90,14 +99,19 @@ function ownBox(old) {
 // old: the procedural gun being replaced. ctx: { colors, mats: { metal, dark, steel, poly, wood, glass }, accent(color) }.
 async function loadOne(style, id, old, ctx) {
   const def = PACKS[style][id];
-  const obj = (await loadFile(style, id)).clone(true);
+  const file = await loadFile(style, id);
+  const obj = style === 'tactical' ? file.scene : file.clone(true); // a skinned gun is used as loaded (loaded once per set)
   const group = new THREE.Group(), holder = new THREE.Group();
   holder.add(obj); group.add(holder);
   if (style === 'classic') holder.rotation.y = Math.PI / 2; // this pack's guns point along +x; ours point along -z
   if (def.flip) holder.rotation.y = Math.PI;
   const s = old.scale.x, ob = ownBox(old);
   ob.min.multiplyScalar(s); ob.max.multiplyScalar(s); // some procedural guns are scaled as a whole
-  const nb = fit(holder, ob);
+  let nb = fit(holder, ob);
+  if (def.thick) { // the real-proportioned guns look skinny at the slot's length: fatten the cross-section
+    holder.scale.x *= def.thick; holder.scale.y *= def.thick;
+    nb = fit(holder, ob);
+  }
   const len = nb.max.z - nb.min.z;
 
   if (style === 'classic') {
@@ -109,6 +123,11 @@ async function loadOne(style, id, old, ctx) {
       m.geometry = boxProject(m.geometry, perUnit);
       m.material = Array.isArray(m.material) ? names.map(pick) : pick(names[0]);
     });
+  } else if (style === 'tactical') { // keep its own textures; play its animations
+    obj.traverse((m) => { if (m.isMesh) { m.frustumCulled = false; m.castShadow = false; } });
+    const mixer = new THREE.AnimationMixer(obj), actions = {};
+    for (const clip of file.animations) actions[clip.name.split('_').slice(1).join('_').toLowerCase()] = mixer.clipAction(clip);
+    group.userData.anim = { mixer, actions };
   } else {
     vmGlow[id] ??= { m: glowMat(ctx.colors[id]), c: ctx.colors[id] };
     obj.traverse((m) => {
@@ -159,9 +178,9 @@ async function loadOne(style, id, old, ctx) {
 const packs = {};
 // Returns { id: { group, sightY, optic } } for one set. Loaded once; asking again gives the same objects.
 export function loadGunPack(style, models, ctx) {
-  if (!PACKS[style]) style = 'classic';
+  if (!PACKS[style]) style = 'tactical';
   return (packs[style] ??= (async () => {
-    const out = {};
+    const out = style === 'tactical' ? { ...(await loadGunPack('classic', models, ctx)) } : {}; // classic fills the gaps
     await Promise.all(Object.keys(PACKS[style]).map(async (id) => {
       if (!models[id]) return;
       try { out[id] = await loadOne(style, id, models[id], ctx); } catch (err) { console.warn('gun pack: could not load', style, id, err); }

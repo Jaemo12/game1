@@ -12,6 +12,7 @@ fs.cpSync(path.join(three, 'build', 'three.module.js'), path.join(vendor, 'build
 for (const d of ['postprocessing', 'shaders', 'environments', 'geometries', 'loaders', 'utils']) {
   fs.cpSync(path.join(three, 'examples', 'jsm', d), path.join(vendor, 'examples', 'jsm', d), { recursive: true });
 }
+fs.cpSync(path.join(three, 'examples', 'jsm', 'libs', 'draco', 'gltf'), path.join(vendor, 'examples', 'jsm', 'libs', 'draco', 'gltf'), { recursive: true }); // decodes the compressed Blender guns
 fs.cpSync(path.join(three, 'LICENSE'), path.join(vendor, 'LICENSE'));
 const file = path.join(out, 'index.html');
 let html = fs.readFileSync(file, 'utf8');
