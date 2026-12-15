@@ -269,6 +269,7 @@
     #status { margin-top: 10px; font-size: 13px; color: var(--orange); min-height: 1em; }
   </style>
   <link rel="stylesheet" href="./lobby.css">
+  <link rel="stylesheet" href="./match.css">
 </head>
 <body>
   <div id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
@@ -297,8 +298,11 @@
       </div>
     </div>
   </div>
+  <div id="roundIntro" role="status"><small id="roundLabel"></small><strong id="roundRole"></strong></div>
+  <div id="replayTag"><b>ELIMINATION REPLAY</b><span id="replayBy"></span> · Space to skip<i id="replayLine"></i></div>
   <div id="endscreen" role="dialog" aria-labelledby="endTitle">
     <div class="endpanel">
+      <div id="endMap"></div>
       <h1 id="endTitle">VICTORY</h1>
       <div id="endSub"></div>
       <div id="endMvp"></div>
@@ -393,6 +397,13 @@
           </select>
         </div>
       </div>
+      <label for="replays">Elimination replay</label>
+      <select id="replays"><option value="yes">On · last two seconds</option><option value="no">Off</option></select>
+      <label for="resolution">Render resolution</label>
+      <select id="resolution">
+        <option value="auto">Adaptive (target 60 FPS)</option>
+        <option value="fixed">Fixed</option>
+      </select>
             <button id="openSettings" class="ghost wide" type="button">Field of view, crosshair &amp; keys</button>
       <div class="keys">
         <kbd>W A S D</kbd> move · <kbd>Shift</kbd> sprint · <kbd>C</kbd> crouch (slide while running) · <kbd>Space</kbd> jump · <kbd>Left click</kbd> shoot · <kbd>Right click</kbd> aim/scope ·

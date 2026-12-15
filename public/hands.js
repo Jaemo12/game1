@@ -8,7 +8,7 @@ import { ripstop } from './operator-fabric.js';
 function glove(side, material, relaxed = false) {
   const parts = [];
   function pad(x,y,z,w,h,d,r,color,tilt=0,roll=0) {
-    const geo = new RoundedBoxGeometry(w,h,d,1,r);
+    const geo = new RoundedBoxGeometry(w,h,d,2,r);
     geo.rotateX(tilt); geo.rotateZ(side*roll); geo.translate(side*x,y,z);
     const c = new THREE.Color(color), rgb = [];
     for (let i=0; i<geo.attributes.position.count; i++) rgb.push(c.r,c.g,c.b);
@@ -17,21 +17,56 @@ function glove(side, material, relaxed = false) {
   }
   const leather = 0x41454b, rubber = 0x171e27, fabric = 0x59616b;
   pad(.022,0,.002,.068,.106,.096,.029,leather);
-  pad(.017,-.019,.049,.085,.087,.062,.026,leather,.3);
+  pad(.017,-.019,.041,.077,.084,.049,.024,leather,.3);
   pad(.052,.001,.01,.019,.078,.067,.009,fabric);
-  // Four curled fingers, with individual articulated-looking seams and knuckle guards.
-  for (let i=0;i<4;i++) {
-    const y=.038-i*.025, z=-.041+(i===3?.012:0);
-    if (relaxed) {
-      const len = [.079,.085,.076,.064][i];
-      pad(.022,y,z-len*.31,.028,.023,len,.011,leather,.1-i*.09);
-      pad(.007,y,z-len*.77,.026,.021,.037,.01,rubber,.07);
-      pad(.036,y,z+.01,.022,.022,.035,.009,fabric);
-      continue;
+  // Sweep each digit as one tapered surface. Matching cross sections keep
+  // the pads, joints and tips connected as the hand opens.
+  function digit(path,radius,thumb=false) {
+    const curve = new THREE.CatmullRomCurve3(path.map(([x,y,z])=>new THREE.Vector3(side*x,y,z)));
+    const geo = new THREE.BufferGeometry(), vertices=[], colors=[], uv=[], indices=[];
+    const tangent=new THREE.Vector3(), axis=new THREE.Vector3(), normal=new THREE.Vector3();
+    const p=new THREE.Vector3(), point=new THREE.Vector3(), tint=new THREE.Color();
+    const rings=18, sides=10;
+    for(let i=0;i<=rings;i++) {
+      const t=i/rings;
+      curve.getPointAt(t,p);
+      curve.getTangentAt(t,tangent);
+      axis.set(0,1,0).addScaledVector(tangent,-tangent.y).normalize();
+      normal.crossVectors(tangent,axis);
+      const cap=Math.sqrt(Math.max(.001,1-Math.pow(Math.max(0,(t-.85)/.15),2)));
+      const r=radius*(1.08-.21*t)*cap;
+      const seam=(i===7||i===12);
+      for(let k=0;k<sides;k++) {
+        const a=k*2*Math.PI/sides;
+        point.copy(p).addScaledVector(axis,r*Math.cos(a)).addScaledVector(normal,r*1.08*Math.sin(a));
+        vertices.push(...point.toArray());
+        tint.set(seam ? 0x202631 : t>.7 ? 0x272f39 : thumb ? 0x434b55 : leather);
+        colors.push(tint.r,tint.g,tint.b);
+        uv.push(t,k/sides);
+        if(i) {
+          const b=i*sides+k,c=i*sides+(k+1)%sides;
+          indices.push(b-sides,c-sides,b,b,c-sides,c);
+        }
+      }
     }
-    pad(.009,y,z,.08-i*.004,.024,.035,.011,leather);
-    pad(-.028,y,z+.017,.028,.023,.043,.011,rubber,.07);
-    pad(.044,y,z+.017,.023,.021,.036,.009,rubber);
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    parts.push(geo.toNonIndexed());
+  }
+  for(let i=0;i<4;i++) {
+    const y=.037-i*.024, z=-.028+[.002,0,.005,.013][i];
+    const length=[.086,.092,.083,.069][i], curl=.009+i*.006;
+    const fan=(1.2-i)*.004;
+    digit(relaxed ? [
+      [.031,y,z+.015],[.027,y,z-.012],[.019,y+fan*.5,z-length*.49],
+      [.012-curl*.6,y+fan,z-length*.81],[-curl,y+fan,z-length],
+    ] : [
+      [.035,y,z+.015],[.029,y,z-.014],[.006,y,z-.018],
+      [-.017,y,z-.012],[-.027,y,z+.009],[-.024,y,z+.031-i*.002],
+    ],[.0128,.0129,.0121,.0113][i]);
   }
   // Raised protective panels with a contrasting welt and stitched wrist.
   for(let i=0;i<4;i++) {
@@ -42,11 +77,16 @@ function glove(side, material, relaxed = false) {
   pad(.062,.002,.024,.009,.066,.036,.004,0x222930);
   for(let i=0;i<3;i++) pad(.068,.016-i*.015,.024,.004,.006,.023,.002,i===0?0xd8b374:0x858d93,.26);
   for(let i=0;i<6;i++) pad(.055,.022-i*.012,.055,.005,.007,.003,.001,0xc8a672);
-  pad(-.014,.027,.032,.038,.067,.04,.016,fabric,-.62,-.45);
-  pad(-.029,.044,.005,.032,.031,.057,.014,leather,.24);
+  pad(-.003,.014,.034,.048,.059,.056,.022,fabric,-.38,-.26);
+  digit(relaxed ? [[.008,.009,.04],[-.018,.028,.022],[-.034,.04,-.002],[-.038,.038,-.038]]
+    : [[.008,.009,.04],[-.011,.034,.029],[-.024,.05,.006],[-.023,.05,-.027]],.016,true);
+  // The blade pose meets the sleeve along the little-finger edge.
+  // Keep the straight-wrist cuff at the end of the mesh for other poses.
+  const palmCount = parts.reduce((count,g)=>count+g.attributes.position.count,0);
   pad(.018,-.04,.071,.099,.084,.042,.015,rubber,.44);
   pad(.066,-.036,.071,.012,.05,.032,.005,0x69767b,.44);
   const geometry = mergeGeometries(parts);
+  geometry.userData.palmCount=palmCount;
   if (!relaxed) {
     // Identical vertex order lets the fingers uncurl without swapping meshes.
     const spread = glove(side,material,true);
@@ -81,19 +121,6 @@ export function makeHands(scene, vm) {
   root.name = 'View hands';
   scene.add(root);
 
-  const bladeAnchors = new WeakMap();
-  function bladeAnchor(model) {
-    if (!bladeAnchors.has(model)) {
-      const bone = model.getObjectByName('knife');
-      if (!bone) return null;
-      const anchor = new THREE.Object3D();
-      anchor.position.fromArray(grip.knife);
-      vm.add(anchor);
-      bone.attach(anchor);
-      bladeAnchors.set(model, anchor);
-    }
-    return bladeAnchors.get(model);
-  }
   const arms = [-1,1].map(side => {
     const hand = glove(side,leather);
     const arm = new THREE.Group();
@@ -151,23 +178,25 @@ export function makeHands(scene, vm) {
       }
       hand.position.copy(target).multiply(vm.scale).applyQuaternion(vm.quaternion).add(vm.position);
       hand.scale.copy(vm.scale);
-      euler.set(blade ? -.48 : -.18, side*.23, left ? (short ? -.45 : -.95)+reach*.76 : .12);
+      euler.set(-.18,side*.23,left ? (short ? -.45 : -.95)+reach*.76 : .12,'XYZ');
       const spread = bow ? (left ? 0 : bow.open) : left ? (blade ? 1 : .68*(ease(progress,.02,.13)-ease(progress,.14,.24)+ease(progress,.69,.77)-ease(progress,.79,.93))) : 0;
       hand.morphTargetInfluences[0] = spread;
       if (bow) euler.set(left ? -.08 : -.22 + spread*.24, left ? -.09 : .22 + spread*.32, left ? .32 : -.38 + spread*.52);
       hand.quaternion.copy(vm.quaternion).multiply(q.setFromEuler(euler));
-      if (blade && !left && model.userData.anim) {
-        const anchor = bladeAnchor(model);
-        if (anchor) {
-          anchor.getWorldPosition(hand.position);
-          anchor.getWorldQuaternion(hand.quaternion);
-          hand.quaternion.multiply(q.setFromEuler(euler));
-        }
+      if (!left) hand.geometry.setDrawRange(0,blade ? hand.geometry.userData.palmCount : Infinity);
+      if (blade && !left) {
+        // The fingers wrap across the handle, with the index at the front.
+        // The blade and hand now share a single camera-space motion.
+        model.updateWorldMatrix(true,false);
+        hand.position.set(.001,-.016,.052).applyMatrix4(model.matrixWorld);
+        model.getWorldQuaternion(hand.quaternion);
+        hand.quaternion.multiply(q.setFromEuler(euler.set(-Math.PI/2,-2.73,0)));
       }
       if (blade && left) {
-        // The free hand balances the motion rather than crossing the view with the blade.
-        hand.position.set(-.155-.037*swing, -.156-.025*swing + (vm.position.y+.16)*.26, -.302);
-        hand.quaternion.setFromEuler(euler.set(-.28,-.68,-1.24));
+        const idle=Math.sin(time*1.65);
+        hand.position.set(-.165-.019*swing,-.146-.018*swing+(vm.position.y+.116)*.25+.002*idle,-.365-.012*swing);
+        hand.quaternion.setFromEuler(euler.set(-.048-.08*swing,-.91,-1.87+.06*swing,'YXZ'));
+        hand.morphTargetInfluences[0]=.9-.09*swing+.02*idle;
       }
       if (left && toss.prop) {
         const t=time-toss.start;
@@ -176,18 +205,19 @@ export function makeHands(scene, vm) {
         target.set(-.17+.094*swingThrough-.09*relax,
           -.115+.12*swingThrough-.167*relax, -.274-.204*swingThrough+.155*relax);
         hand.position.lerp(target,weight);
-        hand.quaternion.slerp(q.setFromEuler(euler.set(.48-swingThrough*1.02,-.39,-.73+swingThrough*.46)),weight);
-        hand.morphTargetInfluences[0]=ease(t,.095,.164)*(1-ease(t,.28,.48));
+        hand.quaternion.slerp(q.setFromEuler(euler.set(.48-swingThrough*1.02,-.39,-.73+swingThrough*.46,'XYZ')),weight);
+        hand.morphTargetInfluences[0]=THREE.MathUtils.lerp(hand.morphTargetInfluences[0],ease(t,.095,.164)*(1-ease(t,.28,.48)),weight);
         toss.prop.position.copy(hand.position).add(offset.set(.025,.024,-.018));
         toss.prop.rotation.set(swingThrough*1.45,0,-.45+swingThrough*.5);
       }
-      wrist.set(side*.018,-.04,.065).multiply(vm.scale).applyQuaternion(hand.quaternion).add(hand.position);
+      if (blade && !left) wrist.set(-.002,-.003,.11).applyMatrix4(model.matrixWorld);
+      else wrist.set(side*.018,-.04,.065).multiply(vm.scale).applyQuaternion(hand.quaternion).add(hand.position);
       arm.position.set(side*.214,-.255,-.035);
       wrist.sub(arm.position);
       arm.scale.y = wrist.length();
       arm.quaternion.setFromUnitVectors(up,wrist.normalize());
     }
   }
-  pose.bindBlade = bladeAnchor;
+
   return pose;
 }

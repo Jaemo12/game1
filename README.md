@@ -86,13 +86,21 @@ To regenerate the library, set `NEON_CITY_KIT` to the path of the original City 
 
 **Pings and quick chat:** press **X** to ping the spot you are looking at (a marker with your name and the distance, visible through walls for 8 s, also on the minimap). Press **T** and then a number for a preset message (Rush A, Need help, Enemy spotted and so on, with your location added). In team modes only teammates see them. Messages appear on the left under the minimap.
 
+**Elimination replay.** The game keeps up to two seconds of the local view in graphics memory at 12 frames per second. The replay excludes HUD overlays and plays without recorded sound. Press Space to skip, or turn replay off in Settings. In Demolition, use the left and right arrows to switch between living teammates. The match keeps running during playback.
+
+**Atmosphere.** Outdoor maps have drifting clouds. Pinewatch and Porto Azul have wind in the trees. Sakura Court adds falling petals and Frostline has moving gondolas and powder snow. Reduced motion disables foliage sway, falling particles, cable motion and the end camera sequence. It also defaults replays to off.
+
+**Match audio.** Footsteps respond to interior flooring, including wood, snow outdoors on Frostline and metal on elevated steel crossings. Covered areas add short reflections. Round and match cues use original synthesized notes.
+
 **End of match:** a scoreboard with kills, deaths, headshots and damage for everyone, the MVP (kills, headshots and damage count for, deaths count against), and your own accuracy. The kill feed shows a small icon for each weapon, grenade or bomb blast.
 
 **Sound:** made in code, with no sound files (public/audio.js). When audio starts, every sound is rendered once into a few random variations: guns are an instant crack, a blast of noise that darkens as it fades, a low boom and the action's metal ringing; reloads are built from clicks, clacks, slides and magazine thunks; hits are a thwack (a metal tick on headshots), kills a double knock. Each map sets its own acoustics: a dense ringing tail in the Foundry hall, a short one in Facility's offices, and slap-back echoes off the buildings on the open-air maps. Footsteps follow the room surface, from soft carpet to metal grating. Distance, direction and full-height walls affect how other players sound. Local sounds have priority during busy fights, and a soft limiter catches overlapping peaks. Crouch-walking is silent.
 
-**Lobby and pause.** Play shows the map and mode selection. Loadout controls the operator, colors, models and skins. Settings includes volume, graphics, mouse sensitivity, field of view, crosshair and keys. The lobby uses game captures in `public/previews/` so it can stop drawing the arena. Esc or losing mouse capture pauses solo play. Online matches keep running. Choose Resume to return, or Match menu to change setup.
+**Lobby and pause.** Play shows the map and mode selection. Loadout controls the operator, colors, models and skins. Settings includes volume, graphics, mouse sensitivity, field of view, crosshair and keys. The lobby uses game captures in `public/previews/` and draws a single warm-up frame while idle. Esc or losing mouse capture pauses solo play. Online matches keep running. Choose Resume to return, or Match menu to change setup. If a room disconnects, the reason stays visible until you choose Return to lobby.
 
-**Low graphics.** Low caps render resolution, skips bloom, reduces distant tree detail and reuses sun shadows between updates. High retains bloom, multisampling and per-frame shadows.
+**Graphics settings.** Low caps resolution, skips bloom and reduces distant tree detail. High retains bloom and multisampling. Both presets reuse shadow maps between updates and refresh them when the visible area changes.
+
+**Render resolution.** Adaptive targets 60 FPS. Sustained slow frames reduce the 3D render dimensions to 87.5% and then 75% of the preset limit. The HUD stays sharp. Resolution recovers in steps after several seconds of smooth frames. Fixed keeps the preset limit. Run `node --test tools/frame-budget.test.mjs` to check the timing thresholds.
 
 In team modes, bots split Red/Blue. 3 bots = 2v2, 5 = 3v3, 7 = 4v4. Mode rules (limits, timers) are in the `MODES` table in `public/game.js`, and bombsites and team spawns are in each map in `public/map.js`.
 

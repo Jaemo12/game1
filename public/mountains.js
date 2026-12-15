@@ -1,8 +1,10 @@
+import { breeze, cableMotion, fallingLeaves } from './weather.js';
 import * as T from 'three';
 
 // Small instanced scenery library for the two mountain districts. All props
 // occupy solid cells, are flush with walls, or hang above the playable space.
-export function mountainDistrict(scene,map,bays,murals) {
+export function mountainDistrict(scene,map,bays,murals,high) {
+  fallingLeaves(scene,map,high);
   const snow=map.id==='frost', h=map.wallHeight;
   const at=i=>(i+.5)*map.size/map.grid.length-map.size/2;
   let seed=snow?6217:9811;
@@ -11,6 +13,7 @@ export function mountainDistrict(scene,map,bays,murals) {
   const round=new T.CylinderGeometry(1,1,1,16), spire=new T.ConeGeometry(1,1,9);
   const tile=new T.CylinderGeometry(.43,1,1,4).rotateY(Math.PI/4);
   const matte=new T.MeshStandardMaterial({roughness:.84,flatShading:true});
+  const moving=breeze(matte);
   const glow=new T.MeshBasicMaterial({toneMapped:false});
   const batches=new Map(), pivot=new T.Object3D();
   function add(shape,c,x,y,z,w,v,d,ry=0,rz=0,rx=0,mat=matte) {
@@ -45,8 +48,8 @@ export function mountainDistrict(scene,map,bays,murals) {
     if(snow) {
       for(let i=0;i<4;i++) {
         const w=(1.72-i*.28)*k,y=base+(2.5+i*.92)*k;
-        add(spire,0x214656,x,y,z,w,2.5*k,w);
-        add(spire,ice,x,y+.36*k,z,.77*w,1.94*k,.77*w);
+        add(spire,0x214656,x,y,z,w,2.5*k,w,0,0,0,moving);
+        add(spire,ice,x,y+.36*k,z,.77*w,1.94*k,.77*w,0,0,0,moving);
       }
     } else {
       for(let i=0;i<6;i++) {
@@ -54,7 +57,7 @@ export function mountainDistrict(scene,map,bays,murals) {
         const y=(4.9-i*.34)*k;
         add(round,0x503033,x+Math.cos(a)*r*.45,base+2.8*k,z+Math.sin(a)*r*.45,.105*k,2.3*k,.105*k,-a,-.84);
         add(rock,[0xffc4d6,0xff9ab5,0xf588a9,0xffb2cb,0xe97997,0xffcad1][i],
-          x+Math.cos(a)*r,base+y,z+Math.sin(a)*r,1.84*k,1.05*k,1.51*k,a,.13);
+          x+Math.cos(a)*r,base+y,z+Math.sin(a)*r,1.84*k,1.05*k,1.51*k,a,.13,0,moving);
       }
     }
   }
@@ -115,6 +118,8 @@ export function mountainDistrict(scene,map,bays,murals) {
         beam(ice,at(i),2.56,z+s*.1,2.85,.06,.08);
       }
     }
+    const car=cableMotion(matte);
+    const cabin=(...args)=>beam(...args,0,0,0,car);
     // Weather mast and the two high lines linking the relay towers.
     for(const j of [5,20]) {
       for(const i of [1,30]) {
@@ -124,11 +129,11 @@ export function mountainDistrict(scene,map,bays,murals) {
       }
       for(const s of [-1,1])beam(ink,0,h+12,at(j)+s*1.62,87,.065,.065);
       const x=j===5?-15:16,z=at(j);
-      beam(ink,x,h+10.7,z,.24,2.6,.24);
-      beam(orange,x,h+8.4,z,4.1,2.8,3.35);
-      beam(ink,x,h+8.77,z,4.22,1.45,3.46);
-      beam(ice,x,h+9.87,z,4.32,.19,3.55);
-      for(let n=-1;n<=1;n++)beam(orange,x+1.45*n,h+8.8,z,.1,1.51,3.49);
+      cabin(ink,x,h+10.7,z,.24,2.6,.24);
+      cabin(orange,x,h+8.4,z,4.1,2.8,3.35);
+      cabin(ink,x,h+8.77,z,4.22,1.45,3.46);
+      cabin(ice,x,h+9.87,z,4.32,.19,3.55);
+      for(let n=-1;n<=1;n++)cabin(orange,x+1.45*n,h+8.8,z,.1,1.51,3.49);
     }
   } else {
     // Vermilion gates on the two approaches. Posts sit within the wall edges.
@@ -184,7 +189,9 @@ export function mountainDistrict(scene,map,bays,murals) {
   for(const [geometry,materials] of batches)for(const [material,items] of materials) {
     const mesh=new T.InstancedMesh(geometry,material,items.length);
     items.forEach(([m,c],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,c);});
-    mesh.name='Mountain district'; mesh.receiveShadow=material===matte;
+    mesh.name='Mountain district';
+    // Cable car positions move beyond the static batch bounds.
+    if(material.customProgramCacheKey()==='cable-motion-v1') mesh.frustumCulled=false; mesh.receiveShadow=material!==glow;
     scene.add(mesh);
   }
 }

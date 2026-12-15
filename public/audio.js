@@ -9,11 +9,18 @@
 export function createAudio(getVolume) {
   let ctx, master, comp, dry, reverbIn, conv, sr = 48000;
   let space = { indoor: false, size: 1, floor: 'hard', metal: 0 };
-  let reloadBus;
+  let reloadBus, early, enclosed = false;
+  // Short reflections follow the listener through covered areas. Reuse the
+  // same delay line rather than rebuilding a convolution every doorway.
+  function shelter(inside) {
+    if (!ctx || enclosed === inside) return;
+    enclosed = inside;
+    early.gain.setTargetAtTime(inside ? .135 : 0, ctx.currentTime, .11);
+  }
   const lib = {}; // name -> [AudioBuffer variants]
 
   function init() {
-    if (ctx) return ctx;
+    if (ctx) { ensure(); return ctx; }
     ctx = new AudioContext({ latencyHint: 'interactive' });
     sr = ctx.sampleRate;
     // Browsers suspend audio when the tab loses focus or the device changes; wake it back up.
@@ -43,8 +50,20 @@ export function createAudio(getVolume) {
     conv = ctx.createConvolver();
     reverbIn = ctx.createGain();
     reverbIn.connect(conv).connect(rumble);
+    early = ctx.createGain();
+    early.gain.value = 0;
+    const bounce = ctx.createDelay(.08), damp = ctx.createBiquadFilter();
+    bounce.delayTime.value = .037;
+    damp.frequency.value = 2900;
+    dry.connect(bounce).connect(damp).connect(early).connect(rumble);
     buildRoom();
     render();
+    // One original plucked timbre, transposed on the audio clock.
+    make('bell', 1.1, 1, d => {
+      for (const [ratio, gain, tau] of [[1,.75,.19],[2,.24,.11],[3,.1,.08],[4.01,.05,.04]]) {
+        tone(d,0,{f:330*ratio,gain,tau});
+      }
+    }, .62);
     return ctx;
   }
 
@@ -213,10 +232,23 @@ export function createAudio(getVolume) {
   }
   // Footsteps for the map's floor: hard (concrete, asphalt, tile), metal (steel decks) or sand.
   function renderSteps() {
-    for (const fl of ['hard', 'tile', 'metal', 'sand', 'soft']) renderSurface(fl);
+    for (const fl of ['hard', 'tile', 'metal', 'sand', 'soft', 'snow', 'wood']) renderSurface(fl);
   }
   function renderSurface(fl) {
     make('step_' + fl, 0.25, 6, (d) => {
+      if (fl === 'snow') {
+        burst(d,0,{f:315,gain:1.9,tau:.037,attack:.008});
+        for (let i=0;i<12;i++) burst(d,.004+Math.random()*.09,
+          {type:'bp',f:jit(1630,.46),q:1.1,gain:.28,tau:.008,attack:.003});
+        burst(d,.043,{type:'bp',f:3100,f2:880,gain:.16,tau:.045,attack:.016});
+        return;
+      }
+      if (fl === 'wood') {
+        burst(d,0,{f:630,gain:1.75,tau:.019,attack:.002});
+        ring(d,.005,[132,248,470],.37,.049,9);
+        burst(d,.036,{type:'bp',f:1150,gain:.24,tau:.026});
+        return;
+      }
       if (fl === 'soft') {
         burst(d, 0, { type: 'lp', f: 210, gain: 2, tau: 0.025, attack: 0.004 });
         burst(d, 0.023, { type: 'bp', f: jit(850), gain: 0.16, tau: 0.035, attack: 0.014 });
@@ -261,7 +293,7 @@ export function createAudio(getVolume) {
     if (lastVariant.get(name) === index) index = (index + 1) % list.length;
     lastVariant.set(name, index);
     s.buffer = list[index];
-    s.playbackRate.value = rate * (0.985 + Math.random() * 0.03);
+    s.playbackRate.value = name === 'bell' ? rate : rate * (0.985 + Math.random() * 0.03);
     let node = s;
     if (gain !== 1) { const g = ctx.createGain(); g.gain.value = gain; s.connect(g); node = g; }
     node.connect(out);
@@ -359,7 +391,26 @@ export function createAudio(getVolume) {
   }
   function boom(vol = 1, far = 0, pan = 0) { if (!ctx || vol < 0.02) return; play('boom', bus({ vol, far, pan, wet: 0.35, ttl: 4000 })); }
   function hit(head) { if (!ctx) return; play(head ? 'head' : 'hit', bus({ vol: head ? 0.5 : 0.55, wet: 0.02, ttl: 600 })); }
-  function kill(head) { if (!ctx) return; const out = bus({ vol: 0.55, wet: 0.05, ttl: 900 }); play('kill', out); if (head) play('head', out, 0.02, 1.15, 0.6); }
+  function cue(kind) {
+    if (!ctx) return;
+    const notes = {
+      start: [[0,165],[.12,330],[.24,495],[.42,660]],
+      win: [[0,165],[0,330],[.14,415],[.28,495],[.55,660],[.55,247],[.85,830],[1.17,990],[1.17,330]],
+      loss: [[0,330],[.19,294],[.43,247],[.8,165],[.81,330]],
+      draw: [[0,247],[.17,330],[.46,247]],
+      point: [[0,440],[.12,660]], miss: [[0,294],[.15,220]],
+    }[kind];
+    if (!notes) return;
+    const out=bus({vol:.24, wet:.16, ttl:4200});
+    for (const [at,hz] of notes) play('bell',out,at,hz/330,hz < 300 ? .67 : 1);
+  }
+  function kill(head) {
+    if (!ctx) return;
+    const out=bus({vol:.48,wet:.05,ttl:1300});
+    play('kill',out,0,1,.75);
+    play('bell',out,.035,1.5,.36);
+    play('bell',out,.105,head ? 2.52 : 2,.42);
+  }
   function stab() { if (!ctx) return; play('stab', bus({ vol: 0.8, wet: 0.05, ttl: 600 })); }
   function tink(vol = 0.1) { if (!ctx || vol < 0.01) return; play('tink', bus({ vol, wet: 0.05, ttl: 700 })); }
   function whoosh(heavy) { if (!ctx) return; play('whoosh', bus({ vol: heavy ? 0.7 : 0.5, wet: 0.04, ttl: 700 }), 0, heavy ? 0.75 : 1); }
@@ -380,7 +431,7 @@ export function createAudio(getVolume) {
   return {
     init,
     setVolume(v) { if (master) master.gain.setTargetAtTime(0.8 * v, ctx.currentTime, 0.012); },
-    ...safe({ gun, step, reload, cancelReload, equip, blip, shot, boom, hit, kill, stab, tink, whoosh, setSpace }),
+    ...safe({ cue, shelter, gun, step, reload, cancelReload, equip, blip, shot, boom, hit, kill, stab, tink, whoosh, setSpace }),
     // Compatibility with older calls: weapon(w, vol) plays that gun's sound.
     weapon(w, vol = 1, pan = 0, far = 0) { safe({ gun }).gun(w.id, { vol, pan, far }); },
   };

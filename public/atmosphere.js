@@ -110,8 +110,9 @@ export function makeSky(cfg) {
         col = mix(hor, col, smoothstep(-0.02, 0.3, h));
         col += uSunGlow * pow(max(dot(vDir, uSunDir), 0.0), 64.0) * 1.5;   // sun glow
         col += uSunGlow * pow(max(dot(vDir, uSunDir), 0.0), 900.0) * 6.0;  // sun disc
-        vec2 uv = vDir.xz / (h + 0.18) * 1.6 + vec2(uTime * 0.012, uTime * 0.004);
-        float cl = smoothstep(0.42, 0.85, fbm(uv));
+        vec2 uv = vDir.xz / (h + 0.18) * 1.6 + vec2(uTime * 0.021, uTime * 0.007);
+        float cl = smoothstep(0.39, 0.84, fbm(uv));
+        cl *= .91 + .09*sin(uv.x*3.1+uv.y*2.4+uTime*.18);
         vec3 cloudCol = mix(uCloudDark, uCloudLit, toSun * (1.0 - smoothstep(0.0, 0.5, h)) + 0.25 * step(0.5, uSunDir.y));
         col = mix(col, cloudCol, cl * smoothstep(0.0, 0.25, h) * uClouds);
         col = mix(uBelow, col, smoothstep(-0.15, 0.0, h));

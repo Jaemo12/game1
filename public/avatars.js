@@ -246,7 +246,7 @@ function blobShadow() {
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     blobTex = new THREE.CanvasTexture(c);
   }
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }));
+  const m = new THREE.Mesh(cached('operator-shadow', () => new THREE.PlaneGeometry(1.1, 1.1)), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }));
   m.rotation.x = -Math.PI / 2;
   m.position.y = 0.025;
   m.renderOrder = 1;
@@ -361,9 +361,9 @@ function buildProcedural(id, accent) {
 
   // Hit boxes: the same for every operator so it is fair
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-  const hitBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.75, 4, 8), hitMat);
+  const hitBody = new THREE.Mesh(cached('operator-body', () => new THREE.CapsuleGeometry(0.34, 0.75, 4, 8)), hitMat);
   hitBody.position.y = 0.72;
-  const hitHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), hitMat);
+  const hitHead = new THREE.Mesh(sph(0.22, 10, 8), hitMat);
   hitHead.position.y = 1.6;
   hitBody.userData.part = 'body';
   hitHead.userData.part = 'head';
@@ -581,15 +581,24 @@ function bodyMaterial(B, look, kit, accent) {
       .replace('#include <map_fragment>', `#include <map_fragment>
   float opShade = 0.8 + 0.5 * dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)); // keep a little of the painted shading
   float weave = texture2D(uCloth, vMapUv * 4.0).r;
-  opShade *= 0.61 + 0.79 * weave;
+  float fabric = clamp(vRegion.x+vRegion.y,0.,1.);
+  float skin = 1.-clamp(dot(vRegion,vec4(1.)),0.,1.);
+  float fold = texture2D(uCloth, vMapUv*1.7).g;
+  opShade *= (.68+.68*weave)*(.92+.17*fold);
+  diffuseColor.rgb *= mix(vec3(1.),vec3(1.08,.99,.94),skin);
+  diffuseColor.rgb += skin*vec3(.026,.010,.008)*smoothstep(.09,.36,opShade-.8);
   diffuseColor.rgb = mix(diffuseColor.rgb, uSuit * opShade, vRegion.x);
   diffuseColor.rgb = mix(diffuseColor.rgb, uPants * opShade, vRegion.y);
   diffuseColor.rgb = mix(diffuseColor.rgb, uBoots * opShade, vRegion.z);
   diffuseColor.rgb = mix(diffuseColor.rgb, uGloves * opShade, vRegion.w);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  roughnessFactor = mix(.65, .82+.13*weave, fabric);
+  roughnessFactor = mix(roughnessFactor,.54+.12*fold,skin);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  totalEmissiveRadiance += uRim * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0) + vec3(uFlash);`);
+  float rim = pow(1.0-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+  totalEmissiveRadiance += mix(uRim,vec3(.13,.053,.037),skin)*rim+vec3(uFlash);`);
   };
-  m.customProgramCacheKey = () => 'op-body-v2';
+  m.customProgramCacheKey = () => 'op-body-v3';
   return m;
 }
 
@@ -610,6 +619,12 @@ function buildRigged(id, accent) {
   model.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; });
   const hairMat = (map) => new THREE.MeshStandardMaterial({ map, color: look.hairColor ?? look.hair ?? 0x2a2018, roughness: 0.85, side: THREE.DoubleSide });
   if (brows) brows.material = hairMat(brows.material.map);
+  const eyes = B.eyesName && model.getObjectByName(B.eyesName);
+  if (eyes) {
+    eyes.material = eyes.material.clone();
+    eyes.material.roughness = .23;
+    eyes.material.envMapIntensity = 1.24;
+  }
 
   // ---- gear, built in the operator's own space (forward -z) and then fixed to the bones at their bind pose
   const bulk = 1 + (look.bulk - 1) * 0.7, F = B.fit;
@@ -708,9 +723,9 @@ function buildRigged(id, accent) {
   const chestRest = _p0.clone();
 
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-  const hitBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.75, 4, 8), hitMat);
+  const hitBody = new THREE.Mesh(cached('operator-body', () => new THREE.CapsuleGeometry(0.34, 0.75, 4, 8)), hitMat);
   hitBody.position.y = 0.72;
-  const hitHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), hitMat);
+  const hitHead = new THREE.Mesh(sph(0.22, 10, 8), hitMat);
   hitHead.position.y = 1.6;
   hitBody.userData.part = 'body';
   hitHead.userData.part = 'head';

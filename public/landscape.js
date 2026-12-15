@@ -1,3 +1,4 @@
+import { breeze } from './weather.js';
 // Seeded surface patterns and scenery for the outdoor districts. Scenery is
 // batched by primitive and placed on solid cells or outside the playable area.
 import * as T from 'three';
@@ -214,8 +215,9 @@ export function landscape(scene,map,bays,murals,high) {
     }
   }
   const mat=new T.MeshStandardMaterial({roughness:.91,flatShading:true});
+  const moving=breeze(mat);
   for(const [kind,items] of batches) {
-    const mesh=new T.InstancedMesh(primitive[kind],mat,items.length);
+    const mesh=new T.InstancedMesh(primitive[kind],['pine','distant','leaf'].includes(kind)?moving:mat,items.length);
     mesh.name=map.name+' / '+kind;
     items.forEach(([matrix,col],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,new T.Color(col));});
     mesh.receiveShadow=true;

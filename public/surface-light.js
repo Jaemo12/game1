@@ -5,6 +5,8 @@ export function makeSurfaceLight(map) {
   const { env, wallHeight, size } = map;
   const indoor = !env.openSky && !env.openSide;
   const spill = env.signs.map(([, color, x, y, z]) => ({ x, y, z, color: new THREE.Color(color) }));
+  for (const [x,z,color] of env.lamps || []) spill.push({x,y:3.75,z,color:new THREE.Color(color).multiplyScalar(.72)});
+  const cover = map.boxes.filter(b=>b.roof);
   const panelPitch = (size + 2) / (size / 4.8);
   const panel = (v) => Math.cos(2 * Math.PI * ((v + size / 2 + 1) / panelPitch - 0.25));
   const tint = new THREE.Color();
@@ -20,6 +22,16 @@ export function makeSurfaceLight(map) {
       const { x, y, z } = point.fromBufferAttribute(p, i).applyMatrix4(mesh.matrix);
       const base = geo.type === 'PlaneGeometry' ? 1 : 1 - 0.34 * Math.exp(-Math.abs(y) / 0.8);
       tint.setScalar(base);
+      if (!indoor && y < 1) {
+        for (const b of cover) {
+          const gap = Math.max(Math.abs(x-b.x)-b.w/2, Math.abs(z-b.z)-b.d/2);
+          if (gap >= 1.3) continue;
+          const shade = 1-THREE.MathUtils.smoothstep(gap,-.65,1.3);
+          tint.multiplyScalar(1-.24*shade);
+          tint.b += .03*shade;
+          break;
+        }
+      }
       if (indoor) {
         // Plane faces down, so the lit quarter of the ceiling texture is at +Z.
         const pool = (1 + panel(x)) * (1 + panel(-z)) * 0.25;
