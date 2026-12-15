@@ -78,37 +78,45 @@ export function photonBow(accent, metal, rubber) {
   for(const [parent,batch] of batches) for(const [mat,parts] of batch) parent.add(new T.Mesh(mergeGeometries(parts),mat));
   const left=new T.Vector3(),right=new T.Vector3(),nock=new T.Vector3();
   root.userData.muzzle=-.73;
-  root.userData.bow={left,right,open:0,pose};
+  const tip=group(arrow,0,0,-.735);
+  root.userData.bow={left,right,tip,open:0,draw:1,pose};
   const ease=T.MathUtils.smoothstep;
   function pose(cycle,reload,zoom,inspect,loaded) {
-    const p=reload>0?reload:cycle;
-    const release=1-ease(p,0,.086);
-    const pull=ease(p,.48,.97);
+    const p=reload>0 ? reload : cycle;
+    const release=1-ease(p,0,.067);
+    const pull=ease(p,.425,.935);
     const reach=ease(p,.09,.25)-ease(p,.32,.51);
     const draw=release+pull;
     const ring=Math.sin(p*52)*Math.exp(-p*10)*(1-release);
     const show=ease(inspect,0,.28)-ease(inspect,.7,1);
-    handle.rotation.z=.32-.20*zoom+.42*show;
+    root.userData.bow.draw=draw;
+    // Keep the upper ribbon to the left of the HUD and draw below the camera.
+    handle.rotation.z=.34+.24*zoom+.42*show;
+    handle.position.x=-.052-.101*zoom;
     handle.position.z=-.407-.048*draw+.026*reach;
     handle.updateMatrix();
     left.set(-.008,-.063,.009).applyMatrix4(handle.matrix);
-    nock.set(.135*draw*(1-.68*show),.036,-.234+draw*(.272+.042*zoom)+.035*ring);
+    nock.set((.168-.207*zoom)*draw*(1-.68*show),.036-.184*zoom,
+      -.234+draw*(.289+.116*zoom)+.022*ring);
     const open=ease(p,0,.053)-ease(p,.27,.49);
     root.userData.bow.open=open;
     right.copy(nock);
     // Recover the hand before materializing the next arrow in the glove.
-    const recover=(1-release)*(1-ease(p,.14,.32));
-    right.z+=.27*recover;
-    right.x+=.025+.16*reach+.134*recover;
+    const recover=(1-release)*(1-ease(p,.095,.325));
+    right.z+=(.305+.116*zoom)*recover;
+    right.x+=.025+.16*reach+(.172-.207*zoom)*recover;
     right.y-=.01+.178*reach+.03*recover;
 
-    arrow.visible=(loaded||reload>0) && (p>.32||p<.053);
+    arrow.visible=(loaded||reload>0) && p>.32;
     arrow.scale.z=p>.32 ? ease(p,.32,.45) : 1;
     arrow.position.copy(nock);
     arrow.position.x+=.16*reach;
     arrow.position.y-=.178*reach;
     arrow.rotation.x=.22*reach;
-    arrow.rotation.y=Math.atan2(nock.x, nock.z-handle.position.z);
+    arrow.rotation.y=Math.atan2(nock.x+.039*zoom, nock.z-handle.position.z);
+    // Aim the shaft through the same rest throughout the draw.
+    arrow.rotation.x+=Math.atan2((.032+.078*zoom)-nock.y,
+      Math.hypot(nock.x+.039*zoom,nock.z-handle.position.z));
     for(const {limb,tip,side,cord} of ends) {
       limb.rotation.x=side*(.22*draw+.072*ring);
       limb.updateMatrix();

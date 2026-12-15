@@ -19,12 +19,12 @@ const DUSK_SKY = {
 // and a roof over each building; indoor maps have one ceiling over everything.
 const DEFS = [
   {
-    id: 'split', name: 'Sunset Split', tag: 'Golden-hour streets. A split mid with a vent and a mail room, two towers, bending mains.',
-    look: { wall: 'brick', color: 0xe6d6c8, accent: ORANGE, height: 6 },
+    id: 'split', name: 'Sunset Split', tag: 'Dusk in the tram district. Cross below the train or cut through the arcade.',
+    look: { wall: 'brick', color: 0xedb498, accent: ORANGE, height: 6 },
     env: {
       sky: DUSK_SKY, fog: { color: [0.2, 0.16, 0.22], density: 0.006 },
       exposure: 1.0, bloom: 0.35, openSky: true,
-      hemi: { sky: 0x9aa8dc, ground: 0x4a3a34, intensity: 1.4 },
+      hemi: { sky: 0xb4ccff, ground: 0x4a3a34, intensity: 1.4 },
       sun: { color: 0xffb27a, intensity: 2.0, pos: [-45, 40, -30] },
       floor: 'street', wall: 'wall', wallLight: null,
       rain: false, hologram: false, centerLight: 0xffb070, sound: { floor: 'hard' },
@@ -32,8 +32,8 @@ const DEFS = [
     },
   },
   {
-    id: 'bazaar', name: 'Dune Bazaar', tag: 'Sunny desert town. Long with double doors, a sniper mid, Short up to A, tunnels into B.',
-    look: { wall: 'sand', color: 0xfff2e0, accent: ORANGE, height: 6 },
+    id: 'bazaar', name: 'Dune Bazaar', tag: 'Sunlit market terraces. Follow the shaded souk or climb above Caravan Court.',
+    look: { wall: 'sand', color: 0xffe3b9, accent: ORANGE, height: 6 },
     env: {
       sky: {
         top: [0.14, 0.3, 0.68], mid: [0.4, 0.58, 0.86], hor: [0.85, 0.8, 0.72], horSun: [1.2, 0.9, 0.6],
@@ -50,12 +50,12 @@ const DEFS = [
     },
   },
   {
-    id: 'foundry', name: 'Foundry', tag: 'Indoor steel plant. Turbine hall in the middle, a squeaky door to A, a vent to B.',
-    look: { wall: 'corrugated', color: 0xb8c0ca, accent: ORANGE, height: 7 },
+    id: 'foundry', name: 'Foundry', tag: 'An active steel mill. Cross the transfer bridge or slip beneath it into the press hall.',
+    look: { wall: 'corrugated', color: 0x889fa9, accent: ORANGE, height: 7 },
     env: {
       sky: DUSK_SKY, fog: { color: [0.09, 0.08, 0.085], density: 0.0075 },
       exposure: 1.05, bloom: 0.45,
-      hemi: { sky: 0x8090a8, ground: 0x3a2a20, intensity: 1.05 },
+      hemi: { sky: 0x99b8cf, ground: 0x3a2a20, intensity: 1.05 },
       sun: { color: 0xffa860, intensity: 0.7, pos: [-30, 40, -20] },
       floor: 'slab', wall: 'corrugated', wallLight: ORANGE, sound: { size: 1, metal: 1, floor: 'hard' },
       rain: false, hologram: false, centerLight: ORANGE,
@@ -63,12 +63,12 @@ const DEFS = [
     },
   },
   {
-    id: 'facility', name: 'Facility', tag: 'Indoor office building. Server Room, Labs, a Control Room between them, three ways in.',
-    look: { wall: 'plaster', color: 0xe4eaf2, accent: CYAN, height: 6 },
+    id: 'facility', name: 'Facility', tag: 'An orbital research center. Loop through the gallery or cross the planetarium.',
+    look: { wall: 'plaster', color: 0xe3f3ef, accent: CYAN, height: 6 },
     env: {
       sky: DUSK_SKY, fog: { color: [0.06, 0.07, 0.1], density: 0.007 },
       exposure: 1.1, bloom: 0.35,
-      hemi: { sky: 0xc8d8f0, ground: 0x605850, intensity: 1.1 },
+      hemi: { sky: 0xc8d8f0, ground: 0x506560, intensity: 1.1 },
       sun: { color: 0xfff0dc, intensity: 0.85, pos: [-20, 50, 15] },
       floor: 'polished', wall: 'plaster', wallLight: CYAN, sound: { size: 0.3, floor: 'tile' },
       rain: false, hologram: false,

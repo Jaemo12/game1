@@ -1,3 +1,5 @@
+import { addLandmarks } from './landmarks.js';
+import { makeTrails, capsuleLibrary } from './effects.js';
 import { photonBow } from './photon.js';
 // Neon Arena: single-player (you vs. bots). Multiplayer comes later.
 import * as THREE from 'three';
@@ -606,6 +608,7 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
   return m;
 }
 BOXES.forEach((b) => addBox(b));
+addLandmarks(scene, MAP);
 (MAP.props || []).forEach((p) => { if (!(p[0] === 'post' && INDOOR)) addProp(p); }); // no street lamps under a roof
 // Street details on city maps: manhole covers and drains on the road (flat, no collision).
 if (ENV.floor === 'street' && MAP.grid) {
@@ -1319,21 +1322,17 @@ function checkWin() {
 
 // ---------------------------------------------------------------- effects
 const fx = [];
-const tracerGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 6, 1, true);
-tracerGeo.translate(0, 0.5, 0);
 const UP = new THREE.Vector3(0, 1, 0);
+const trails = makeTrails(scene, camera);
 
-function tracer(a, b, color, width = 1, life = 0.07) {
-  const dir = tmpV.copy(b).sub(a);
-  const len = dir.length();
-  const m = new THREE.Mesh(tracerGeo, new THREE.MeshBasicMaterial({
-    color: new THREE.Color(color).multiplyScalar(3), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  m.position.copy(a);
-  m.quaternion.setFromUnitVectors(UP, dir.normalize());
-  m.scale.set(width, len, width);
-  scene.add(m);
-  fx.push({ obj: m, life, max: life, kind: 'fade' });
+// Convert from the foreground camera's projection to the world camera.
+// This is visual only. Hits and network events use the original world ray.
+function trailOrigin() {
+  const bow = models[W.id].userData.bow;
+  const p = bow ? bow.tip.getWorldPosition(new THREE.Vector3()) : muzzleFlash.getWorldPosition(new THREE.Vector3());
+  const scale = Math.tan(camera.fov*Math.PI/360) / Math.tan(gunCam.fov*Math.PI/360);
+  p.x *= scale; p.y *= scale;
+  return p.applyMatrix4(camera.matrixWorld);
 }
 
 const partGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -1387,7 +1386,12 @@ function updateFx(dt) {
   for (let i = fx.length - 1; i >= 0; i--) {
     const f = fx[i];
     f.life -= dt;
-    if (f.kind === 'fade') f.obj.material.opacity = f.decal ? Math.min(1, f.life / 1.5) : Math.max(0, f.life / f.max);
+    if (f.kind === 'pulse') {
+      const remaining=Math.max(0,f.life/f.max);
+      f.obj.scale.setScalar(f.s*(1-.82*remaining*remaining));
+      f.obj.material.opacity=remaining*remaining;
+    }
+    else if (f.kind === 'fade') f.obj.material.opacity = f.decal ? Math.min(1, f.life / 1.5) : Math.max(0, f.life / f.max);
     else if (f.kind === 'light') f.obj.intensity = f.peak * Math.max(0, f.life / f.max) ** 2;
     else if (f.kind === 'puff') {
       const k = 1 - f.life / f.max;
@@ -1414,7 +1418,7 @@ function updateFx(dt) {
     }
     if (f.life <= 0) {
       scene.remove(f.obj);
-      if (f.kind === 'fade' || f.kind === 'puff') f.obj.material.dispose();
+      if (f.kind === 'fade' || f.kind === 'puff' || f.kind==='pulse') f.obj.material.dispose();
       if (f.decal) decalCount--;
       fx.splice(i, 1);
     }
@@ -1940,7 +1944,7 @@ function updateViewSlot(id) {
   for (const [k, g] of Object.entries(models)) g.visible = k === id;
   muzzleFlash.position.z = models[id].userData.muzzle;
   muzzleFlash.position.y = models[id].userData.forge?.flashY ?? (models[id].position.y + 0.02);
-  if (id === 'bow') VM_ADS.set(0,-.055,-.444);
+  if (id === 'bow') VM_ADS.set(.024,-.108,-.335);
   if (models[id].userData.forge) VM_ADS.z = id === 'pistol' || id === 'cannon' ? -.49 : -.46;
   const flashColor = settings.gunStyle === 'future' || id === 'bow' ? (skinNow().c ?? W.color) : 0xffc583;
   for (const m of muzzleFlash.children) m.material.color.set(flashColor).multiplyScalar(2.5);
@@ -2665,7 +2669,7 @@ function handleFire() {
   muzzle.applyMatrix4(camera.matrixWorld);
   const hits = new Map(); // bot -> total damage from this shot
   const ends = [];
-  const sniper = W.id === 'sniper';
+  const visualStart = trailOrigin();
 
   for (let i = 0; i < W.pellets; i++) {
     const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
@@ -2687,10 +2691,8 @@ function handleFire() {
       if (W.pellets === 1 || i % 3 === 0) impactPuff(end, hit.face?.normal ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : null);
       decal(hit, W.color);
     }
-    if ((settings.gunStyle === 'tactical' || settings.gunStyle === 'forge') && W.id !== 'bow') {
-      tracer(muzzle, end, 0xb08054, sniper ? 1.3 : W.pellets > 1 ? .35 : .56, sniper ? .105 : .043);
-    } else {
-      tracer(muzzle, end, W.color, sniper ? 2.5 : W.pellets > 1 ? .7 : 1, sniper ? .3 : .07);
+    if (i%2===0 && !(W.scope && gun.zoom>.85)) {
+      trails.emit(visualStart, end, W, skinNow().c ?? W.color, true);
     }
     ends.push(end);
   }
@@ -3062,7 +3064,6 @@ function botShoot(b, tgt, dist, d, bg) {
   const tgtMoving = (Math.hypot(tgt.vel.x, tgt.vel.z) > 2 ? 0.12 : 0) + (tgt.crouching ? 0.08 : 0); // crouched = smaller target
   const airborne = tgt.grounded ? 0 : 0.1;
   const chance = clamp(bg.acc(d, dist) - tgtMoving - airborne, 0.05, 0.85);
-  const width = w.id === 'sniper' ? 2.5 : 1, life = w.id === 'sniper' ? 0.3 : 0.07;
   let end;
   if (Math.random() < chance) {
     const head = Math.random() < 0.12;
@@ -3078,7 +3079,7 @@ function botShoot(b, tgt, dist, d, bg) {
     end = hit ? hit.point : origin.clone().addScaledVector(dir, 80);
     if (hit) { burst(end, b.color, 3); decal(hit, w.id === 'rifle' ? b.color : w.color); }
   }
-  tracer(origin, end, w.id === 'rifle' ? b.color : w.color, width, life);
+  trails.emit(origin, end, w, w.color);
   sendShot(b.id, origin, [end], w, w.id === 'rifle' ? b.color : w.color);
   b.model.kick();
   const h = hear(b.pos, 90);
@@ -3809,10 +3810,9 @@ function onShot(m) {
   if (m.id === player.id || !Array.isArray(m.e)) return;
   const w = WEAPONS[m.w] || WEAPONS.rifle;
   const o = new THREE.Vector3(...m.o);
-  const sniper = w.id === 'sniper';
-  for (const p of m.e.slice(0, 12)) {
+  for (const [i,p] of m.e.slice(0,12).entries()) {
     const end = new THREE.Vector3(...p);
-    tracer(o, end, m.c ?? w.color, sniper ? 2.5 : w.pellets > 1 ? 0.7 : 1, sniper ? 0.3 : 0.07);
+    if (i%2===0) trails.emit(o, end, w, m.c ?? w.color);
     burst(end, m.c ?? w.color, w.pellets > 1 ? 1 : 3);
   }
   const h = hear(o, 90);
@@ -4201,9 +4201,15 @@ const nades = [];   // grenades in flight
 const smokes = [];  // active smoke clouds
 let nadeSeq = 0, nadeCool = 0, blindT = 0, blindMax = 1, utilRound = -1;
 
-const nadeGeo = { frag: new THREE.SphereGeometry(0.09, 10, 8), flash: new THREE.CylinderGeometry(0.05, 0.05, 0.2, 10), smoke: new THREE.CylinderGeometry(0.07, 0.07, 0.22, 10) };
+const capsules = capsuleLibrary(NADES);
+const toss = { start:-1, prop:null, origin:new THREE.Vector3() };
+function endToss() {
+  if (toss.prop) gunScene.remove(toss.prop);
+  toss.prop=null;
+  toss.start=-1;
+}
 function spawnNade(id, ty, pos, vel, owner) {
-  const mesh = new THREE.Mesh(nadeGeo[ty], new THREE.MeshStandardMaterial({ color: NADES[ty].color, roughness: 0.5, metalness: 0.4, emissive: NADES[ty].color, emissiveIntensity: 0.25 }));
+  const mesh = capsules[ty].clone();
   mesh.position.copy(pos);
   scene.add(mesh);
   nades.push({ id, ty, mesh, pos: pos.clone(), vel: vel.clone(), fuse: NADES[ty].fuse, age: 0, owner });
@@ -4245,6 +4251,14 @@ function throwLocal(ty) {
   if (!player.alive || cantShoot() || buyMenuOpen || time < nadeCool) return;
   if (!(player.nades?.[ty] > 0)) { sfx.blip(180, 0.05, 0.08); return; }
   nadeCool = time + 0.6;
+  endToss();
+  toss.start=time;
+  toss.releaseScale = 0;
+  toss.prop=capsules[ty].clone();
+  toss.prop.scale.setScalar(.47);
+  gunScene.add(toss.prop);
+  gun.inspectEnd = 0;
+  models[W.id]?.userData.anim?.actions.inspect?.stop();
   syncCamera();
   const dir = camera.getWorldDirection(new THREE.Vector3());
   sfx.whoosh(false);
@@ -4330,8 +4344,26 @@ function detonate(n) {
 function blind(dur) { blindT = Math.max(blindT, dur); blindMax = Math.max(blindMax, blindT); }
 function nadeFx(ty, p) {
   const h = hear(p, 90);
+  if (ty !== 'smoke') {
+    const halo=new THREE.Sprite(new THREE.SpriteMaterial({
+      map:smokeTex,color:ty==='flash'?0xfff5d8:0xff8335,
+      blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,
+    }));
+    halo.position.copy(p); halo.position.y+=.24;
+    scene.add(halo);
+    const life = ty === 'flash' ? .155 : .29;
+    fx.push({obj:halo,kind:'pulse',life,max:life,s:ty==='flash'?3.2:5.4});
+  }
   if (ty === 'frag') {
-    burst(p, 0xffa040, 40, 0.2); burst(p, 0xffffff, 12, 0.1);
+    burst(p, 0xffa040, 20, .11); burst(p, 0xffe2a5, 8, .055);
+    for(let i=0;i<6;i++) {
+      const puff=new THREE.Sprite(puffMat());
+      puff.position.copy(p);puff.position.y+=.18;
+      scene.add(puff);
+      const a=i*Math.PI/3,life=.55+i*.07;
+      fx.push({obj:puff,kind:'puff',life,max:life,s:1.15,
+        v:new THREE.Vector3(Math.cos(a)*4,1.3+(i%3),Math.sin(a)*4)});
+    }
     sfx.boom(Math.max(0.2, h.vol * 1.3), h.far, h.pan);
   } else if (ty === 'flash') {
     burst(p, 0xffffff, 30, 0.16);
@@ -4341,9 +4373,16 @@ function nadeFx(ty, p) {
 }
 function removeNade(i) { scene.remove(nades[i].mesh); nades.splice(i, 1); }
 
+function removeSmoke(i) {
+  const [s]=smokes.splice(i,1);
+  scene.remove(s.group);
+  for(const sprite of s.sprites) sprite.material.dispose();
+}
+
 function clearUtility() {
+  endToss();
   while (nades.length) removeNade(0);
-  while (smokes.length) { scene.remove(smokes[0].group); smokes.shift(); }
+  while (smokes.length) removeSmoke(smokes.length-1);
   blindT = 0;
 }
 
@@ -4353,7 +4392,21 @@ function updateUtility(dt) {
     const n = nades[i];
     nadeStep(n, dt / 2); nadeStep(n, dt / 2);
     n.mesh.position.copy(n.pos);
-    n.mesh.rotation.x += dt * 9;
+    n.mesh.visible = true;
+    n.mesh.scale.setScalar(1);
+    const spin = Math.min(1,n.vel.length()*.18);
+    n.mesh.rotation.x += dt * 9 * spin;
+    n.mesh.rotation.z += dt * 4 * spin;
+    if(n.owner===player.id && n.age<.26 && toss.prop && time-toss.start<.25) {
+      const age=time-toss.start;
+      n.mesh.visible=age>=.145;
+      if (n.mesh.visible && toss.releaseScale) {
+        // Preserve the apparent size as the capsule switches cameras.
+        const blend = sstep(.145, .25, age);
+        n.mesh.position.lerp(toss.origin, 1 - blend);
+        n.mesh.scale.setScalar(THREE.MathUtils.lerp(toss.releaseScale, 1, blend));
+      }
+    }
     n.age += dt;
     n.fuse -= dt;
     if (!isClient() && n.fuse <= 0) { detonate(n); removeNade(i); }
@@ -4361,12 +4414,14 @@ function updateUtility(dt) {
   }
   for (let i = smokes.length - 1; i >= 0; i--) {
     const s = smokes[i], age = time - s.born, left = s.until - time;
-    if (left <= 0) { scene.remove(s.group); smokes.splice(i, 1); continue; }
+    if (left <= 0) { removeSmoke(i); continue; }
     const grow = Math.min(1, age / 1.2), fade = Math.min(1, left / 2.5);
     for (const sp of s.sprites) {
       const u = sp.userData;
-      sp.position.set(u.dx * grow, u.dy * (0.4 + 0.6 * grow), u.dz * grow);
-      sp.scale.setScalar(u.size * (0.5 + 0.5 * grow));
+      const drift=age*.78+u.dx*2+u.dz;
+      sp.position.set((u.dx+.14*Math.sin(drift))*grow,u.dy*(.4+.6*grow)+.11*Math.sin(drift*1.6),
+        (u.dz+.12*Math.cos(drift))*grow);
+      sp.scale.setScalar(u.size*(.5+.5*grow+.025*Math.sin(drift)));
       sp.material.opacity = 0.9 * grow * fade;
     }
   }
@@ -4414,6 +4469,7 @@ const mmStatic = (() => {
   const g = c.getContext('2d'); g.scale(2, 2);
   g.fillStyle = 'rgba(6,9,18,0.82)'; g.fillRect(0, 0, MM, MM);
   for (const b of MAP.boxes) {
+    if (b.roof) continue;
     if (b.t === 'barrier') g.fillStyle = '#4a5566';
     else g.fillStyle = b.h >= 3 ? '#8c96a8' : b.h > 1.5 ? '#667286' : '#465266';
     g.fillRect(mmX(b.x - b.w / 2), mmY(b.z - b.d / 2), Math.max(1, b.w * mmK), Math.max(1, b.d * mmK));
@@ -4426,7 +4482,17 @@ const mmStatic = (() => {
   }
   if (MAP.callouts) { // area names, faint
     g.fillStyle = 'rgba(190,210,255,0.55)'; g.font = '500 7px sans-serif'; g.textAlign = 'center';
-    for (const c of MAP.callouts) if (!/Site/.test(c.name)) g.fillText(c.name.toUpperCase(), mmX(c.x), mmY(c.z));
+    // Keep the full callouts for chat, but reserve room for the objectives here.
+    const labels = MAP.sites.map(s => ({x:mmX(s.x), y:mmY(s.z), r:10}));
+    for (const c of MAP.callouts) {
+      if (/Site/.test(c.name)) continue;
+      const name = c.name.toUpperCase().replace(' SPAWN','');
+      const r = g.measureText(name).width / 2;
+      const x = clamp(mmX(c.x), r + 4, MM - r - 4), y = mmY(c.z);
+      if (labels.some(l => Math.abs(l.x-x) < r+l.r+4 && Math.abs(l.y-y) < 12)) continue;
+      labels.push({x,y,r});
+      g.fillText(name,x,y);
+    }
   }
   g.strokeStyle = 'rgba(0,229,255,0.6)'; g.lineWidth = 1.5; g.strokeRect(0.75, 0.75, MM - 1.5, MM - 1.5);
   return c;
@@ -4659,7 +4725,7 @@ function tick(dt) {
   }
 
   // Aim-down-sights zoom (right mouse)
-  const wantZoom = running && gun.ads && player.alive && !gun.reloading && time >= gun.switchEnd && time >= gun.boltUntil && !W.melee;
+  const wantZoom = running && gun.ads && !toss.prop && player.alive && !gun.reloading && time >= gun.switchEnd && time >= gun.boltUntil && !W.melee;
   gun.zoom += ((wantZoom ? 1 : 0) - gun.zoom) * (1 - Math.exp(-(W.scope ? 11 : 14) * dt));
   if (gun.zoom < 0.001) gun.zoom = 0;
   const speed = Math.hypot(player.vel.x, player.vel.z);
@@ -4678,7 +4744,9 @@ function tick(dt) {
     $('scope').style.display = scoped ? 'block' : 'none';
     $('crosshair').style.visibility = sighted ? 'hidden' : '';
   }
-  const ret = !scoped && sighted && gun.zoom > 0.85 ? RETICLE[W.id] || '' : '';
+  const ret = !scoped && sighted
+    ? W.id === 'bow' ? 'arc' : W.id === 'shotgun' ? 'spread' : RETICLE[W.id] || 'dot'
+    : '';
   if ($('reticle').dataset.k !== ret) { $('reticle').dataset.k = ret; if (sightDots[W.id] && RETICLE[W.id]) sightDots[W.id].visible = !ret; }
 
   // Camera
@@ -4761,19 +4829,25 @@ function tick(dt) {
     forge.shuttle.position.z = forge.travel * pulse;
     vmPos.y -= .009 * pulse;
   }
-  if (bow) vmPos.set(-.071,-.118,-.395);
-  vmPos.lerp(VM_ADS, gun.zoom);
+  if (bow) vmPos.set(-.064,-.128,-.376);
+  const align = sstep(0,1,gun.zoom);
+  vmPos.lerp(VM_ADS, align);
+  const sway = 1 - .94 * align;
   vm.visible = started && player.alive && !scoped;
   vm.position.set(
-    vmPos.x + Math.sin(bob) * 0.012 * bobAmt - clamp(swayX, -0.04, 0.04) - feel.lagX * 0.0025 * (1 - gun.zoom),
-    vmPos.y + Math.abs(Math.cos(bob)) * 0.01 * bobAmt + clamp(swayY, -0.03, 0.03) + rY - swE * 0.32 - feel.dip * 1.2 + breath,
+    vmPos.x + Math.sin(bob) * 0.012 * bobAmt - clamp(swayX, -0.04, 0.04) * sway - feel.lagX * 0.0025 * (1 - gun.zoom),
+    vmPos.y + Math.abs(Math.cos(bob)) * 0.01 * bobAmt + clamp(swayY, -0.03, 0.03) * sway + rY - swE * 0.32 - feel.dip * 1.2 + breath,
     vmPos.z + (forge ? Math.min(vmz.x,.058) : vmz.x) + rP,
   );
   vm.rotation.set(vmrx.x + rX - swE * 1.0, vmry.x + swE * 0.3, vmrz.x + rZ);
   const turn = sstep(.06,.32,reloadPhase) - sstep(.67,.99,reloadPhase);
   if (bow) {
     const cycle = 1 - clamp((gun.nextFire - time) / (W.interval / 1000), 0, 1);
-    bow.pose(sw > 0 ? 1 : cycle, reloadPhase, gun.zoom, inspect, gun.ammo.bow > 0);
+    bow.pose(sw > 0 ? 1 : cycle, reloadPhase, align, inspect, gun.ammo.bow > 0);
+    const snap = (1-sstep(0,.28,cycle))*Math.sin(22*cycle);
+    vm.rotation.z -= snap*.075;
+    vm.position.z -= snap*.022;
+    if (ret==='arc') $('reticle').style.setProperty('--gap', (8+9*(1-bow.draw)).toFixed(1)+'px');
     vm.position.x += .079 * examine;
     vm.position.y += .067 * examine - .046 * turn;
     vm.position.z -= .126 * examine;
@@ -4849,13 +4923,29 @@ function tick(dt) {
   }
   if (running) models[W.id]?.userData.anim?.mixer.update(dt);
   const pumpPhase = clamp((time - gun.pumpStart) / .4, 0, 1);
-  poseHands(W.id, models[W.id], reloadPhase, swing, Math.sin(pumpPhase * Math.PI) * .12, skinNow().c ?? W.color);
+  if (toss.prop && (time-toss.start>=.52 || !player.alive)) endToss();
+  if (toss.prop) {
+    const age=time-toss.start, dip=sstep(0,.1,age)-sstep(.2,.52,age);
+    vm.position.y -= .135*dip;
+    vm.rotation.z -= .24*dip;
+    toss.prop.visible=vm.visible && age<.145;
+  }
+  poseHands(W.id, models[W.id], reloadPhase, swing, Math.sin(pumpPhase * Math.PI) * .12, skinNow().c ?? W.color, toss, time);
+  if(toss.prop?.visible) {
+    toss.origin.copy(toss.prop.position);
+    const scale=Math.tan(camera.fov*Math.PI/360)/Math.tan(gunCam.fov*Math.PI/360);
+    toss.releaseScale = toss.prop.scale.x * scale;
+    toss.origin.x*=scale; toss.origin.y*=scale;
+    camera.updateMatrixWorld();
+    toss.origin.applyMatrix4(camera.matrixWorld);
+  }
   if (gun.lastShotT !== time || !running) gun.flashT = Math.max(0, gun.flashT - dt);
   muzzleFlash.visible = gun.flashT > 0 && !bow;
   const pulse = gun.flashT / (W.auto ? .034 : .052);
   for (const p of muzzleFlash.children) p.material.opacity = pulse * pulse;
   muzzleLight.intensity = 5 * pulse;
   gunRim.intensity = 1.65 + pulse * 2.3;
+  trails.update(dt);
   updateCulling(); // last, once the camera is where this frame will be drawn from
   cullCharacters();
   // On Low reuse the sun atlas between updates unless the visible cell changed.

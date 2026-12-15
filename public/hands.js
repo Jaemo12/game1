@@ -123,7 +123,7 @@ export function makeHands(scene, vm) {
   const q = new THREE.Quaternion(), euler = new THREE.Euler();
   const target = new THREE.Vector3(), offset = new THREE.Vector3();
   const ease = THREE.MathUtils.smoothstep;
-  function pose(id, model, progress, swing, pump, color) {
+  function pose(id, model, progress, swing, pump, color, toss, time) {
     root.visible = vm.visible;
     if (!root.visible) return;
     trim.color.set(color);
@@ -168,6 +168,18 @@ export function makeHands(scene, vm) {
         // The free hand balances the motion rather than crossing the view with the blade.
         hand.position.set(-.155-.037*swing, -.156-.025*swing + (vm.position.y+.16)*.26, -.302);
         hand.quaternion.setFromEuler(euler.set(-.28,-.68,-1.24));
+      }
+      if (left && toss.prop) {
+        const t=time-toss.start;
+        const swingThrough=ease(t,.046,.205), relax=ease(t,.22,.48);
+        const weight=ease(t,0,.062)*(1-ease(t,.29,.52));
+        target.set(-.17+.094*swingThrough-.09*relax,
+          -.115+.12*swingThrough-.167*relax, -.274-.204*swingThrough+.155*relax);
+        hand.position.lerp(target,weight);
+        hand.quaternion.slerp(q.setFromEuler(euler.set(.48-swingThrough*1.02,-.39,-.73+swingThrough*.46)),weight);
+        hand.morphTargetInfluences[0]=ease(t,.095,.164)*(1-ease(t,.28,.48));
+        toss.prop.position.copy(hand.position).add(offset.set(.025,.024,-.018));
+        toss.prop.rotation.set(swingThrough*1.45,0,-.45+swingThrough*.5);
       }
       wrist.set(side*.018,-.04,.065).multiply(vm.scale).applyQuaternion(hand.quaternion).add(hand.position);
       arm.position.set(side*.214,-.255,-.035);

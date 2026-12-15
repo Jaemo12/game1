@@ -86,8 +86,9 @@
     #xhPreview .xh { position: absolute; left: 0; top: 0; width: 0; height: 0; }
     #slots span b { margin-right: 6px; opacity: .7; }
     #slots span.on { opacity: 1; border-color: var(--wc); color: var(--wc); box-shadow: 0 0 12px color-mix(in srgb, var(--wc) 35%, transparent); }
-    #scope { inset: 0; display: none; background: radial-gradient(circle 38vh at center, transparent 98%, #000 100%); }
-    #scope::before, #scope::after { content: ""; position: absolute; background: var(--pink); box-shadow: 0 0 6px var(--pink); }
+    #scope { inset: 0; display: none; background: radial-gradient(circle 38vh at center, transparent 74%, #06111b30 93%, #070b12da 98%, #020509 100%); }
+    #scope::before, #scope::after { content: ""; position: absolute; background: #0c1820ed; box-shadow: 0 0 2px #ffffff66; }
+    #scope span {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:4px;height:4px;background:#ff6451;border-radius:100%;z-index:1;box-shadow:0 0 0 1px #261930}
     #scope::before { left: 50%; top: 12vh; bottom: 12vh; width: 1px; }
     #scope::after { top: 50%; left: calc(50% - 38vh); right: calc(50% - 38vh); height: 1px; }
     .xh[data-w="shotgun"] { transform: scale(1.9); }
@@ -116,6 +117,21 @@
     #reticle { left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
     #reticle[data-k=""] { display: none; }
     #reticle[data-k="dot"] { width: 4px; height: 4px; border-radius: 50%; background: #ff3048; box-shadow: 0 0 2px #ff3048; }
+    #reticle[data-k="arc"], #reticle[data-k="spread"] {
+      width: 3px; height: 3px; border-radius: 50%; background: #fcfff9;
+      box-shadow: 0 0 0 1px #16212ddb, 0 0 5px #101520;
+    }
+    #reticle[data-k="arc"]::before, #reticle[data-k="arc"]::after {
+      content:""; position:absolute; top:50%; left:50%; width:7px; height:7px;
+      border:solid #89fff5; border-width: 0 0 2px 2px; filter:drop-shadow(0 1px 1px #12212c);
+      transform:translate(calc(-50% - var(--gap,8px)), -50%) rotate(45deg);
+    }
+    #reticle[data-k="arc"]::after {transform:translate(calc(-50% + var(--gap,8px)), -50%) rotate(-135deg)}
+    #reticle[data-k="spread"]::after {
+      content:"";position:absolute;inset:-12px;border:1.5px solid #fff2cc;
+      border-radius:50%;filter:drop-shadow(0 1px 1px #14202b);
+      mask:conic-gradient(transparent 12deg,black 12deg 78deg,transparent 78deg 102deg,black 102deg 168deg,transparent 168deg 192deg,black 192deg 258deg,transparent 258deg 282deg,black 282deg 348deg,transparent 348deg);
+    }
     #reticle[data-k="holo"] { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #4dffb8cc; }
     #reticle[data-k="holo"]::after { content: ""; position: absolute; left: 50%; top: 50%; width: 2px; height: 2px; margin: -1px 0 0 -1px; background: #4dffb8; border-radius: 50%; }
     #feed { right: 24px; top: 20px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
@@ -449,7 +465,7 @@
     <div id="slots"></div>
     <div class="w" id="ammoW">Pulse Rifle</div><span class="n" id="ammoN">30</span><span class="m" id="ammoM"> / 30</span>
   </div>
-  <div class="hud" id="scope"></div>
+  <div class="hud" id="scope"><span></span></div>
   <div class="hud" id="death"><h2>ELIMINATED</h2><div id="deathBy"></div><div id="deathTimer" style="opacity:.7"></div></div>
   <div class="hud" id="scoreboard"><h3>SCOREBOARD · <span id="sbRoom"></span></h3><table id="sbTable"></table></div>
 
