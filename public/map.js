@@ -1,6 +1,6 @@
 // Shared between the browser and the server.
 //
-// MAPS: six hand-designed maps. Their floor plans live in layouts.js (rooms, doors, cover, spawns, sites); this
+// MAPS: eight hand-designed maps. Their floor plans live in layouts.js (rooms, doors, cover, spawns, sites); this
 // file gives each one its look (wall material and colour, sky, light, fog) and turns the plan into boxes.
 // Each box: x/z = center, y = bottom, w/h/d = size,
 //   t = material: concrete | barrier | crate | container | steel | brick | sand | corrugated | plaster | panel | locker
@@ -97,6 +97,30 @@ const DEFS = [
       fog:{color:[.6,.79,.89],density:.005}, exposure:1, bloom:.13,
       hemi:{sky:0xd1ebff,ground:0xb29a7c,intensity:1.22},sun:{color:0xffebc8,intensity:2.15,pos:[44,58,-28]},
       sound:{floor:'hard'},
+    },
+  },
+  {
+    id:'sakura', name:'Sakura Court', tag:'Follow the lanterns through the tea house or cross the garden to the shrine.',
+    look:{wall:'limewash', color:0xffe8d7, height:4.8},
+    env:{
+      landscape:'sakura',openSky:true,wall:'timber',floor:'pavers',
+      sky:{top:[.15,.16,.46],mid:[.59,.37,.67],hor:[1,.66,.49],horSun:[1.3,.8,.48],
+        sunDir:[.32,.22,-.8],sunGlow:[1.4,.7,.48],cloudDark:[.45,.31,.53],cloudLit:[1,.75,.67],below:[.4,.23,.3],clouds:.43},
+      fog:{color:[.68,.43,.54],density:.009}, exposure:1.06,bloom:.23,
+      hemi:{sky:0xffe0ee,ground:0x95706e,intensity:1.32},sun:{color:0xffcb98,intensity:1.98,pos:[24,36,-43]},
+      sound:{floor:'hard'},
+    },
+  },
+  {
+    id:'frost', name:'Frostline', tag:'Reach the mountain observatory by the high bridge or take the service road below.',
+    look:{wall:'corrugated',color:0xc4e2f6,height:5.2},
+    env:{
+      landscape:'frost',openSky:true,wall:'steel',floor:'snow',crates:['crate_tarp'],
+      sky:{top:[.04,.15,.39],mid:[.21,.51,.83],hor:[.85,.96,1],horSun:[1.1,1.17,1.25],
+        sunDir:[-.48,.54,-.52],sunGlow:[1.4,1.3,1.2],cloudDark:[.6,.75,.91],cloudLit:[1,1,1],below:[.56,.72,.85],clouds:.32},
+      fog:{color:[.69,.81,.95],density:.011},exposure:1,bloom:.1,
+      hemi:{sky:0xd9eeff,ground:0x95aeca,intensity:1.25},sun:{color:0xfff4df,intensity:2.05,pos:[-34,55,-29]},
+      sound:{floor:'sand'},
     },
   },
 ];

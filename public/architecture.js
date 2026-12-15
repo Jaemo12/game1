@@ -1,3 +1,4 @@
+import { mountainDistrict } from './mountains.js';
 import { landscape } from './landscape.js';
 import * as THREE from 'three';
 
@@ -131,6 +132,7 @@ export async function dressArchitecture(scene, map, load, high=true) {
       murals.push(bay);
     }
   }
+  if (map.id==='sakura' || map.id==='frost') return mountainDistrict(scene,map,bays,murals);
   if (map.env.landscape) return landscape(scene,map,bays,murals,high);
   wainscot(scene, map.id, bays, map.size / map.grid.length);
   const {scene: library} = await load('architecture/' + map.id + '.glb');
@@ -183,7 +185,7 @@ function landmark(scene, map, site, bay) {
   const g = c.getContext('2d');
   const light = ['split','foundry','forest'].includes(map.id) || (map.id === 'facility' && site.name === 'A');
   const ink = light ? '#fff3d7' : '#233748';
-  const color = {forest:'#ffad48',coast:'#00639b',split:'#ff7550',bazaar:'#117678',foundry:'#ff9b24',facility:'#027da1'}[map.id];
+  const color = {sakura:'#bd2738',frost:'#00538f',forest:'#ffad48',coast:'#00639b',split:'#ff7550',bazaar:'#117678',foundry:'#ff9b24',facility:'#027da1'}[map.id];
   g.translate(256,256);
   g.fillStyle = color;
   if (map.id === 'bazaar') {

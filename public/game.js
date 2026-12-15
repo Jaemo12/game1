@@ -234,6 +234,7 @@ const getHazard = () => (hazardMat ??= new THREE.MeshStandardMaterial({ map: haz
 const S = ARENA.size / 2, WH = ARENA.wallHeight, tileSize = ARENA.size / MAP.grid.length;
 const shadeSurface = makeSurfaceLight(MAP);
 const PHOTO_FLOORS = { // name: [texture set, metres per tile, tint]
+  snow: [() => photo('concrete'), 6, [2.05,2.38,2.75]],
   moss: [() => photo('dirt'), 6, [1.04,1.16,.78]],
   pavers: [() => outdoorTexture('pavers'), 4, [1,1,1]],
   street: [() => photo('asphalt', { normal: 'concrete', orm: 'concrete' }), 5, [1.9, 1.85, 1.8]], dirt: [() => photo('dirt'), 6, [1.25, 1.1, 0.9]],
@@ -533,6 +534,7 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
   // Mid and the two outer districts use different construction materials.
   if (wall && Math.abs(x) < S * .43 && Math.max(w,d) <= S * .55) {
     [type, paint] = {
+      sakura: ['timber', 0xd69d80], frost: ['panel', 0x74a4c3],
       forest: ['sand', 0x909780], coast: ['limewash', 0xf4bc80],
       split: ['concrete', 0xc2b5a4], bazaar: ['plaster', 0xda9260],
       foundry: ['steel', 0xb1b6bd], facility: ['panel', 0xc2d9e0],
