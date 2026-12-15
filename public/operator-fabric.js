@@ -35,6 +35,22 @@ export function ripstop() {
   });
 }
 
+// Reuse the same tile for height and gloss on the padded gloves.
+export function gloveGrain() {
+  return painted('grain',g=>{
+    g.fillStyle='#949494'; g.fillRect(0,0,256,256);
+    let seed=79;
+    for(let y=0;y<256;y+=4) for(let x=0;x<256;x+=4) {
+      seed=seed*16807%2147483647;
+      const h=176+seed%72;
+      g.fillStyle='rgb('+h+','+h+','+h+')';
+      const u=x+(y%8 ? 2 : 0);
+      g.fillRect(u,y,3,3);
+      if(u===254) g.fillRect(0,y,1,3);
+    }
+  });
+}
+
 export function carrierPanel(index) {
   const map = painted('panel'+index, g => {
     function rect(x,y,w,h,c) { g.fillStyle=c; g.fillRect(x,y,w,h); }

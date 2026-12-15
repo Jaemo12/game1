@@ -101,8 +101,13 @@
     #minimap { left: 16px; top: 16px; width: 176px; height: 176px; border-radius: 6px; display: none; box-shadow: 0 0 18px #00000088; }
     #callout { left: 16px; top: 196px; width: 176px; text-align: center; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: #bfe6ff; text-shadow: 0 0 8px #00e5ff66; display: none; }
     #blind { inset: 0; transition: opacity .1s; background: #fff; opacity: 0; pointer-events: none; z-index: 5; }
-    #nades { right: 32px; bottom: 100px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 11px; letter-spacing: .15em; opacity: .9; }
-    #nades span { opacity: .4; } #nades span.has { opacity: 1; }
+    #nades { display: flex; justify-content: flex-end; gap: 6px; margin-bottom: 7px; font-size: 11px; letter-spacing: .15em; opacity: .9; }
+    @media(max-width:840px) {
+      #slots { gap: 3px; }
+      #slots span:not(.on) { font-size: 0; padding: 4px 6px; }
+      #slots span:not(.on) b { font-size: 11px; margin: 0; }
+    }
+    #nades span { background: #05060dbf; border-radius: 5px; padding: 4px 6px; opacity: .4; } #nades span.has { opacity: 1; }
     #nades b { display: inline-block; min-width: 18px; padding: 0 4px; margin-right: 4px; text-align: center; border: 1px solid #ffffff55; border-radius: 4px; font-size: 10px; }
     #chatmenu { left: 16px; top: 50%; transform: translateY(-50%); display: none; background: #05060de6; border: 1px solid #00e5ff44; border-radius: 12px; padding: 14px 16px; min-width: 210px; font-size: 14px; }
     #chatmenu h3 { margin: 0 0 10px; font-size: 13px; letter-spacing: .2em; } #chatmenu h3 span { opacity: .5; font-weight: 400; font-size: 10px; margin-left: 8px; }
@@ -314,7 +319,31 @@
       </div>
     </div>
   </div>
-  <div id="loading">LOADING MAP…</div>
+  <dialog id="tour" aria-labelledby="tourTitle">
+    <div class="tourCaption">
+      <div aria-live="polite"><small id="tourLabel"></small><h2 id="tourTitle"></h2></div>
+      <div class="tourControls">
+        <button type="button" id="prevShot" aria-label="Previous location">‹</button>
+        <button type="button" id="nextShot" aria-label="Next location">›</button>
+        <button type="button" id="exitTour">Back to lobby</button>
+      </div>
+    </div>
+    <progress id="tourProgress" aria-label="Map tour progress"></progress>
+  </dialog>
+  <div id="loading"><small>Loading map</small><strong></strong></div>
+  <script>
+    // Show the chosen map during module and asset loading on navigation.
+    try {
+      const cover = JSON.parse(sessionStorage.getItem('arena-cover'));
+      sessionStorage.removeItem('arena-cover');
+      if (cover && /^[a-z]+$/.test(cover.id)) {
+        const loading = document.getElementById('loading');
+        loading.style.backgroundImage = 'url("./previews/' + cover.id + '.webp")';
+        loading.querySelector('strong').textContent = cover.name;
+        loading.style.display = 'flex';
+      }
+    } catch {}
+  </script>
   <div id="errbox" role="alert"><b>Something went wrong</b><span></span><button type="button" onclick="this.parentNode.style.display='none'">Dismiss</button></div>
   <div id="pauseGame" hidden role="dialog" aria-labelledby="pauseTitle" aria-modal="true">
     <div class="pauseCard">
@@ -338,10 +367,31 @@
       </header>
       <div class="lobbyBody">
         <section class="mapShowcase" aria-label="Map selection">
-          <div class="kicker" id="mapNumber"></div>
+          <div class="tourLaunch"><div class="kicker" id="mapNumber"></div>
+            <button id="openTour" type="button" aria-haspopup="dialog">▷ &nbsp; Map tour</button>
+          </div>
           <h2 id="mapTitle"></h2>
           <p id="menuSub"></p>
           <div class="host-only room-locked"><div id="maps" class="maps"></div></div>
+        </section>
+        <section id="showcase" hidden aria-label="Finish preview">
+          <div class="kicker" id="finishSet"></div>
+          <h2 id="finishTitle" aria-live="polite"></h2>
+          <canvas id="finishView" tabindex="0" aria-describedby="rotateHelp" width="960" height="438" aria-label="Selected model"></canvas>
+          <section id="playerCard" hidden aria-label="Local player card">
+            <div class="cardIdentity"><strong id="cardName"></strong><span>On this device</span></div>
+            <div><strong id="cardMatches"></strong><span>Matches</span></div>
+            <div><strong id="cardWins"></strong><span>Wins</span></div>
+            <div><strong id="cardMvp"></strong><span>MVPs</span></div>
+          </section>
+          <div id="rotateHelp">Drag or use arrow keys to rotate</div>
+          <div class="previewNav">
+            <button type="button" id="prevModel" aria-label="Previous model">‹</button>
+            <strong id="modelTitle" aria-live="polite"></strong>
+            <button type="button" id="nextModel" aria-label="Next model">›</button>
+            <button type="button" id="operatorView" aria-pressed="false">Operator</button>
+            <button type="button" id="turnModel" aria-pressed="false">Flip view</button>
+          </div>
         </section>
         <div class="panel">
           <section id="match" class="menuPage" aria-label="Match setup">
@@ -377,8 +427,10 @@
       <div id="tints" class="swatches"></div>
       <label>Gun set</label>
       <div id="gunsets" class="swatches"></div>
-      <label>Gun skin</label>
+      <label>Gun skin <span id="skinName"></span></label>
       <div id="skins" class="swatches"></div>
+      <label for="gloves">Gloves and sleeves</label>
+      <select id="gloves"><option value="graphite">Graphite</option><option value="polar">Polar</option><option value="ember">Ember</option><option value="grove">Grove</option></select>
           </section>
           <section id="options" class="menuPage" aria-label="Settings" hidden>
             <h2>Settings</h2>
@@ -399,6 +451,8 @@
       </div>
       <label for="replays">Elimination replay</label>
       <select id="replays"><option value="yes">On · last two seconds</option><option value="no">Off</option></select>
+      <label for="radar">Minimap</label>
+      <select id="radar"><option value="north">North up</option><option value="rotate">Rotate with view</option></select>
       <label for="resolution">Render resolution</label>
       <select id="resolution">
         <option value="auto">Adaptive (target 60 FPS)</option>
@@ -406,7 +460,7 @@
       </select>
             <button id="openSettings" class="ghost wide" type="button">Field of view, crosshair &amp; keys</button>
       <div class="keys">
-        <kbd>W A S D</kbd> move · <kbd>Shift</kbd> sprint · <kbd>C</kbd> crouch (slide while running) · <kbd>Space</kbd> jump · <kbd>Left click</kbd> shoot · <kbd>Right click</kbd> aim/scope ·
+        <kbd>W A S D</kbd> move · <kbd>Z</kbd> slow walk · <kbd>Shift</kbd> sprint · <kbd>C</kbd> crouch (slide while sprinting) · <kbd>Space</kbd> jump · <kbd>Left click</kbd> shoot · <kbd>Right click</kbd> aim/scope ·
         <kbd>1–9</kbd> / <kbd>Wheel</kbd> switch weapon · <kbd>Q</kbd> last weapon · <kbd>R</kbd> reload · <kbd>I</kbd> inspect · <kbd>E</kbd> plant/defuse · <kbd>B</kbd> buy (Demolition) · <kbd>Tab</kbd> scores · <kbd>Esc</kbd> pause
       </div>
           </section>
@@ -439,7 +493,6 @@
   <canvas class="hud" id="minimap"></canvas>
   <div class="hud" id="callout"></div>
   <div class="hud" id="blind"></div>
-  <div class="hud" id="nades"></div>
   <div class="hud" id="chatlog"></div>
   <div class="hud" id="chatmenu"></div>
   <div class="hud" id="reticle" data-k=""></div>
@@ -473,6 +526,7 @@
     <div class="tag">Press a number to buy · <span class="bkey">B</span> to close</div>
   </div>
   <div class="hud" id="ammo">
+    <div id="nades"></div>
     <div id="slots"></div>
     <div class="w" id="ammoW">Pulse Rifle</div><span class="n" id="ammoN">30</span><span class="m" id="ammoM"> / 30</span>
   </div>

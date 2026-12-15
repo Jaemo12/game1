@@ -1,3 +1,4 @@
+import { overhead } from './overhead.js';
 import { mountainDistrict } from './mountains.js';
 import { landscape } from './landscape.js';
 import * as THREE from 'three';
@@ -134,6 +135,7 @@ export async function dressArchitecture(scene, map, load, high=true) {
   }
   if (map.id==='sakura' || map.id==='frost') return mountainDistrict(scene,map,bays,murals,high);
   if (map.env.landscape) return landscape(scene,map,bays,murals,high);
+  overhead(scene,map,high);
   wainscot(scene, map.id, bays, map.size / map.grid.length);
   const {scene: library} = await load('architecture/' + map.id + '.glb');
   const chosen = [];

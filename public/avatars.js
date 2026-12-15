@@ -3,6 +3,8 @@
 // what the player carries. The glowing trims and shoulder patch use the team / avatar color.
 //
 // To add an avatar: add an entry to AVATARS and a look in LOOKS (and, for a new head type, a case in buildHead).
+import { idlePose, settle } from './stance.js';
+import { cadence } from './movement.js';
 import * as THREE from 'three';
 import { ripstop, carrierPanel } from './operator-fabric.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -47,7 +49,7 @@ outlineMat.customProgramCacheKey = () => 'outline-push-v2';
 // Per-character materials: lit fabric / armor + a rim light in the accent color + a white hit flash.
 function materialKit(accent) {
   const uFlash = { value: 0 };
-  const uRim = { value: hdr(accent, 0.55) };
+  const uRim = { value: hdr(accent, 0.23) };
   const cache = new Map();
   const mat = (color, { rough = 0.8, metal = 0.05 } = {}) => {
     const key = color + ':' + rough + ':' + metal;
@@ -71,7 +73,7 @@ function materialKit(accent) {
 const geoCache = new Map();
 const cached = (key, make) => { if (!geoCache.has(key)) geoCache.set(key, make()); return geoCache.get(key); };
 const rbox = (w, h, d, r = 0.012) => cached(`rb${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, 1, Math.min(r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3)));
-const sph = (r, ws = 10, hs = 7) => cached(`sp${r},${ws},${hs}`, () => new THREE.SphereGeometry(r, ws, hs));
+const sph = (r, ws=10, hs=7, ...arc) => cached(['sp',r,ws,hs,...arc].join(','), () => new THREE.SphereGeometry(r,ws,hs,...arc));
 const cyl = (rt, rb, h, s = 10) => cached(`cy${rt},${rb},${h},${s}`, () => new THREE.CylinderGeometry(rt, rb, h, s));
 const cone = (r, h, s = 8) => cached(`co${r},${h},${s}`, () => new THREE.ConeGeometry(r, h, s));
 
@@ -166,7 +168,7 @@ function buildHead(kind, look, kit, accent, parts, real = false) { // real: ther
   const eyes = () => { if (real) return; for (const s of [-1, 1]) put(head, sph(0.013), mat(0x111114, { rough: 0.3 }), { pos: [s * 0.04, eyeY, -0.098] }); };
   const dark = mat(0x16171d, { rough: 0.55, metal: 0.4 });
   const extra = {};
-  if (real && (kind === 'riot' || kind === 'goggles')) face.visible = false; // these show the real face
+  if (real && (kind === 'riot' || kind === 'goggles' || kind === 'hood')) face.visible = false; // these show the real face
   if (kind === 'ninja') { // black hood and mask, eye slit that glows, silver hair tuft, red cloth tails
     face.material = mat(0x14161e, { rough: 0.8 });
     put(head, rbox(0.17, 0.035, 0.03), glow(accent, 2.4), { pos: [0, 0.022, -0.1], outline: false });
@@ -197,17 +199,26 @@ function buildHead(kind, look, kit, accent, parts, real = false) { // real: ther
     extra.led = put(head, sph(0.014), glow(accent, 3), { pos: [0.084, 0.25, 0.02] });
     for (const s of [-1, 1]) put(head, cyl(0.04, 0.04, 0.03), dark, { pos: [s * 0.105, 0.0, 0.0], rot: [0, 0, Math.PI / 2] });
   } else if (kind === 'hood') { // hood with cat ears, covered lower face, glowing lenses
-    put(head, sph(0.125, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), mat(look.suit, { rough: 0.9 }), { pos: [0, 0.03, 0.02], rot: [-0.3, 0, 0], outline: true });
-    put(head, sph(0.108, 12, 8, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48), mat(0x0d0b14, { rough: 0.9 }), { pos: [0, 0.01, -0.005] });
+    if (real) {
+      const balaclava=mat(0x281f39,{rough:.94});
+      balaclava.map=ripstop();
+      put(head,sph(.112,24,14),balaclava,{pos:[0,.006,.048],scale:[1,1.1,.84]});
+    }
+    put(head, sph(0.125, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.56), mat(look.suit, { rough: 0.9 }), { pos: [0, 0.03, 0.02], rot: [0.34, 0, 0], outline: true });
+    put(head, sph(0.108, 22, 10, 0, Math.PI * 2, Math.PI * 0.54, Math.PI * 0.46), mat(0x0d0b14, { rough: 0.9 }), { pos: [0, 0.01, -0.005] });
     for (const s of [-1, 1]) {
       aim(put(head, cone(0.045, 0.1), mat(look.suit, { rough: 0.9 }), { pos: [s * 0.075, 0.15, 0.02], outline: true }), [s * 0.25, 1, 0]);
       aim(put(head, cone(0.02, 0.06), glow(accent, 1.8), { pos: [s * 0.072, 0.14, -0.01] }), [s * 0.25, 1, 0]);
-      put(head, sph(0.026, 8, 6), glow(accent, 2.8), { pos: [s * 0.045, 0.025, -0.098], scale: [1.3, 0.5, 0.4] });
+      if (!real) put(head, sph(0.026, 8, 6), glow(accent, 2.8), { pos: [s * 0.045, 0.025, -0.098], scale: [1.3, 0.5, 0.4] });
     }
   } else if (kind === 'riot') { // riot helmet with a clear visor and a chin guard
-    put(head, sph(0.123, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), mat(look.suit, { rough: 0.4, metal: 0.3 }), { pos: [0, 0.035, 0.005], outline: true });
-    put(head, rbox(0.22, 0.09, 0.03), new THREE.MeshStandardMaterial({ color: 0x7fb8ff, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.45 }), { pos: [0, 0.02, -0.11] });
-    put(head, rbox(0.17, 0.05, 0.07), dark, { pos: [0, -0.06, -0.075] });
+    put(head, sph(0.123, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.49), mat(look.suit, { rough: 0.4, metal: 0.3 }), { pos: [0, 0.035, 0.005], outline: true });
+    put(head, rbox(0.22, 0.09, 0.03), new THREE.MeshStandardMaterial({ color: 0x7fb8ff, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.21, depthWrite:false }), { pos: [0, 0.02, -0.11] });
+    for(const s of [-1,1]) {
+      put(head,rbox(.022,.137,.027,.009),dark,{pos:[s*.083,-.032,-.029],rot:[.74,0,s*.2]});
+      put(head,cyl(.042,.042,.028,14),dark,{pos:[s*.099,.005,.012],rot:[0,0,Math.PI/2]});
+    }
+    put(head, rbox(0.163, 0.028, 0.05), dark, { pos: [0, -0.091, -0.075] });
     put(head, rbox(0.03, 0.02, 0.01), glow(accent, 2.6), { pos: [0, 0.095, -0.1] });  // badge
     eyes();
   } else if (kind === 'oni') { // red demon mask, horns, tusks, glowing eyes, white hair
@@ -225,7 +236,7 @@ function buildHead(kind, look, kit, accent, parts, real = false) { // real: ther
     if (!real) put(head, sph(0.115, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), mat(look.hair, { rough: 0.8 }), { pos: [0, 0.035, 0.01], outline: true });
     for (const s of [-1, 1]) {
       put(head, cyl(0.036, 0.036, 0.03, 12), dark, { pos: [s * 0.05, 0.07, -0.095], rot: [Math.PI / 2 - 0.15, 0, 0] });
-      put(head, cyl(0.028, 0.028, 0.012, 12), glow(accent, 1.6), { pos: [s * 0.05, 0.07, -0.113], rot: [Math.PI / 2 - 0.15, 0, 0] });
+      put(head, cyl(0.028, 0.028, 0.012, 20), mat(0x245962,{rough:.16,metal:.47}), { pos: [s * 0.05, 0.07, -0.113], rot: [Math.PI / 2 - 0.15, 0, 0] });
     }
     put(head, rbox(0.22, 0.02, 0.02), dark, { pos: [0, 0.07, -0.05], rot: [0, 0, 0] });
     if (!real) extra.pony = aim(put(head, cone(0.05, 0.26), mat(look.hair, { rough: 0.8 }), { pos: [0, 0.02, 0.2], outline: true }), [0, -0.5, 1]);
@@ -409,7 +420,7 @@ function buildProcedural(id, accent) {
     const sprinting = speed > 6.3 && !crouching;
     sprintAmt += ((sprinting ? 1 : 0) - sprintAmt) * (1 - Math.exp(-8 * dt));
     const amt = clamp(speed / 1.2, 0, 1);
-    phase += (Math.PI * 2 * speed / 1.15) * dt;
+    phase += Math.PI*2*cadence(speed,crouchAmt)*dt;
     const A = (0.05 + clamp(speed / 6.5, 0, 1) * 0.31) * (1 - crouchAmt * 0.45);
     const lift = 0.05 + clamp(speed / 6.5, 0, 1) * 0.13;
     const hipY = 0.85 - crouchAmt * 0.36 - Math.abs(Math.sin(phase)) * 0.028 * amt;
@@ -486,11 +497,9 @@ function buildProcedural(id, accent) {
 const BODY_FILES = ['male', 'female'];
 const HAIR_FILES = ['hair_buzzed', 'hair_buzzedf', 'hair_long', 'hair_buns', 'hair_parted', 'hair_beard'];
 const CLIPS = { idle: 'Idle_Loop', walk: 'Walk_Loop', jog: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop', crouchIdle: 'Crouch_Idle_Loop', crouchFwd: 'Crouch_Fwd_Loop', death: 'Death01' };
-// Measured from the clips: metres covered by one full cycle, and where in the cycle the left foot is furthest forward
-// (so the clips can be lined up with each other before they are blended).
-const STRIDE = { walk: 1.55, jog: 6.0, sprint: 6.4, crouchFwd: 1.9 };
+// Align the forward foot in each clip before blending at a shared cadence.
 const PHASE0 = { walk: 0, jog: -0.05, sprint: -0.15, crouchFwd: 0 };
-const GAIT = [0, 1.3, 6.5, 9.5]; // speeds (m/s) at which idle, walk, jog and sprint are each shown on their own
+const GAIT = [0, 2.5, 6.35, 9.55]; // speeds (m/s) at which idle, walk, jog and sprint are each shown on their own
 const REGION = [[/^(Head|neck)/, null], [/^(hand|index|middle|pinky|ring|thumb)/, 3], [/^(foot|ball)/, 2], [/^(pelvis|thigh|calf)/, 1], [/./, 0]];
 
 const _fitP = new THREE.Vector3();
@@ -562,8 +571,8 @@ function aimBone(bone, child, target) {
   bone.quaternion.copy(_pq.invert().multiply(_wq));
   bone.updateWorldMatrix(false, true);
 }
-function turnBone(bone, angle) { // turn a bone about the world's up axis
-  bone.getWorldQuaternion(_wq).premultiply(_yq.setFromAxisAngle(UP, angle));
+function turnBone(bone, angle, lean) {
+  bone.getWorldQuaternion(_wq).premultiply(_yq.setFromAxisAngle(UP, angle)).premultiply(lean);
   bone.parent.getWorldQuaternion(_pq);
   bone.quaternion.copy(_pq.invert().multiply(_wq));
   bone.updateWorldMatrix(false, true);
@@ -573,18 +582,39 @@ const HAIR_FOR = { ninja: null, helmet: null, visor: null, hood: null, riot: 'ha
 function bodyMaterial(B, look, kit, accent) {
   const m = new THREE.MeshStandardMaterial({ map: B.map, normalMap: B.normalMap, roughness: 0.78, metalness: 0.02, color: new THREE.Color(look.skin).lerp(new THREE.Color(0xffffff), 0.55) });
   const cols = [look.suit, look.pants, look.boots, look.gloves].map((c) => new THREE.Color(c));
-  const uRim = { value: hdr(accent, 0.3) };
+  const uRim = { value: hdr(accent, 0.17) };
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uCloth: { value: ripstop() }, uFlash: kit.uFlash, uRim, uSuit: { value: cols[0] }, uPants: { value: cols[1] }, uBoots: { value: cols[2] }, uGloves: { value: cols[3] } });
-    sh.vertexShader = 'attribute vec4 region;\nvarying vec4 vRegion;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRegion = region;');
-    sh.fragmentShader = 'uniform sampler2D uCloth;\nuniform float uFlash;\nuniform vec3 uRim, uSuit, uPants, uBoots, uGloves;\nvarying vec4 vRegion;\n' + sh.fragmentShader
+    Object.assign(sh.uniforms, { uCloth: { value: ripstop() }, uEyeY:{value:look.body==='female'?1.656:1.699}, uFlash: kit.uFlash, uRim, uSuit: { value: cols[0] }, uPants: { value: cols[1] }, uBoots: { value: cols[2] }, uGloves: { value: cols[3] } });
+    sh.vertexShader = 'attribute vec4 region;\nvarying vec4 vRegion; varying vec3 vRest;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRegion = region; vRest = position;\n  float loose = region.x*.012+region.y*.015+region.w*.002;\n  float crease = sin(position.y*110.+position.z*21.)*sin(position.x*46.+position.z*16.);\n  transformed += normal*loose*(1.+.28*crease);');
+    sh.fragmentShader = 'uniform sampler2D uCloth; uniform float uEyeY;\nuniform float uFlash;\nuniform vec3 uRim, uSuit, uPants, uBoots, uGloves; varying vec3 vRest;\nvarying vec4 vRegion;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
   float opShade = 0.8 + 0.5 * dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)); // keep a little of the painted shading
   float weave = texture2D(uCloth, vMapUv * 4.0).r;
   float fabric = clamp(vRegion.x+vRegion.y,0.,1.);
   float skin = 1.-clamp(dot(vRegion,vec4(1.)),0.,1.);
   float fold = texture2D(uCloth, vMapUv*1.7).g;
+  // Bind-space tailoring follows the limbs through crouches and slides.
+  float seam = abs(abs(vRest.x)-.159);
+  float welt = 1.-smoothstep(.002,.005+fwidth(seam),seam);
+  float wrinkle = sin(94.*vRest.y + 7.*sin(vRest.z*15.) + 8.*vRest.x);
+  float nearDetail = 1.-smoothstep(4.,17.,length(vViewPosition));
+  float knees = 1.-smoothstep(.03,.14,abs(vRest.y-.49));
   opShade *= (.68+.68*weave)*(.92+.17*fold);
+  opShade *= 1.+fabric*nearDetail*(.07*wrinkle+.18*welt)-.24*knees*vRegion.y;
+  // Shape the brow, cheek and lower lip relative to the two rig heights.
+  vec3 faceP = vec3(abs(vRest.x),vRest.y-uEyeY,vRest.z);
+  vec3 cheek = (faceP-vec3(.046,-.029,.075))*vec3(33.,49.,24.);
+  vec3 socket = (faceP-vec3(.033,.006,.077))*vec3(38.,68.,34.);
+  vec3 lips = (faceP-vec3(0.,-.058,.09))*vec3(49.,140.,37.);
+  diffuseColor.rgb *= 1.-.23*skin*exp(-dot(socket,socket));
+  diffuseColor.rgb *= mix(vec3(1.),vec3(1.04,.69,.73),skin*exp(-dot(lips,lips)));
+  // Soft jacket folds at elbows, reinforced knees and stitched glove panels.
+  float panel = smoothstep(.14,.18,abs(vRest.x))*vRegion.y;
+  float quilt = sin(vRest.y*154.+sin(vRest.z*54.)*1.6);
+  float elbow = 1.-smoothstep(.015,.115,abs(abs(vRest.x)-.48));
+  opShade *= 1.+nearDetail*(.115*quilt*(knees*vRegion.y+elbow*vRegion.x)+.16*panel);
+  opShade *= 1.+vRegion.w*(.36*fold+.18*weave+.22*smoothstep(.71,.78,abs(vRest.x)));
+  diffuseColor.rgb *= mix(vec3(1.),vec3(1.12,.925,.91),skin*exp(-dot(cheek,cheek)));
   diffuseColor.rgb *= mix(vec3(1.),vec3(1.08,.99,.94),skin);
   diffuseColor.rgb += skin*vec3(.026,.010,.008)*smoothstep(.09,.36,opShade-.8);
   diffuseColor.rgb = mix(diffuseColor.rgb, uSuit * opShade, vRegion.x);
@@ -592,13 +622,13 @@ function bodyMaterial(B, look, kit, accent) {
   diffuseColor.rgb = mix(diffuseColor.rgb, uBoots * opShade, vRegion.z);
   diffuseColor.rgb = mix(diffuseColor.rgb, uGloves * opShade, vRegion.w);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-  roughnessFactor = mix(.65, .82+.13*weave, fabric);
+  roughnessFactor = mix(.62-.16*vRegion.w, .76+.14*weave+.06*fold, fabric);
   roughnessFactor = mix(roughnessFactor,.54+.12*fold,skin);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   float rim = pow(1.0-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
   totalEmissiveRadiance += mix(uRim,vec3(.13,.053,.037),skin)*rim+vec3(uFlash);`);
   };
-  m.customProgramCacheKey = () => 'op-body-v3';
+  m.customProgramCacheKey = () => 'op-body-v5';
   return m;
 }
 
@@ -645,7 +675,7 @@ function buildRigged(id, accent) {
   // model space -> ours: x and z change sign
   const cHW = F.chest.max.x, cFront = -F.chest.max.z, cBack = -F.chest.min.z, cY = (F.chest.min.y + F.chest.max.y) / 2 - 0.02;
   const wHW = F.waist.max.x, wFront = -F.waist.max.z, wBack = -F.waist.min.z, wTop = F.waist.max.y;
-  on('spine_03', rbox(cHW * 2 + 0.02, 0.3, cBack - cFront + 0.05, 0.05), vestM, { pos: [0, cY, (cFront + cBack) / 2], shadow: true });
+  on('spine_03', rbox(cHW * 2 * bulk + 0.02, 0.3, cBack - cFront + 0.05, 0.05), vestM, { pos: [0, cY, (cFront + cBack) / 2], shadow: true });
   for (const x of [-0.1, 0, 0.1]) on('spine_02', rbox(0.075, 0.09, 0.05, 0.015), darkM, { pos: [x, wTop - 0.02, wFront - 0.03] });
   const number = AVATARS.findIndex(a => a.id === id);
   const plate = mat(0xf2f4ff, { rough: 0.84 });
@@ -661,6 +691,8 @@ function buildRigged(id, accent) {
   on('pelvis', rbox(0.07, 0.12, 0.08, 0.015), darkM, { pos: [wHW + 0.035, wTop - 0.23, 0] });
   if (look.pack) on('spine_03', rbox(0.27, 0.32, 0.13, 0.03), darkM, { pos: [0, cY, cBack + 0.08], shadow: true });
   else on('spine_03', rbox(0.22, 0.22, 0.08, 0.03), darkM, { pos: [0, cY + 0.02, cBack + 0.055] });
+  const cuff=mat(look.gloves,{rough:.59});
+  if (id!=='kaze') on('neck_01',cyl(.095,.121,.09,16),vestM,{pos:[0,F.head.min.y-.026,.015]});
   for (const s of [-1, 1]) {
     const sd = s < 0 ? '_l' : '_r'; // the model's left side is at -x once it has been turned to face -z
     on('spine_03', rbox(0.05, 0.012, 0.09, 0.005), patch, { pos: [s * (cHW - 0.06), cY + 0.156, (cFront + cBack) / 2] }); // shoulder strap marker
@@ -668,10 +700,16 @@ function buildRigged(id, accent) {
       on('clavicle' + sd, sph(0.085, 12, 8), vestM, { pos: [s * (cHW + 0.01), F.chest.max.y - 0.02, 0.01], scale: [1.15, 0.7, 1.2] });
       on('calf' + sd, rbox(0.1, 0.11, 0.05, 0.02), vestM, { pos: [s * (F.shin.min.x + F.shin.max.x) / 2, F.shin.max.y - 0.06, -F.shin.max.z] });
     }
+    const wrist=group.worldToLocal(bone('hand'+sd).getWorldPosition(new THREE.Vector3()));
+    on('lowerarm'+sd,cyl(.052,.049,.054,12),cuff,{pos:[wrist.x-s*.024,wrist.y,wrist.z],rot:[0,0,s*Math.PI/2]});
+    const hip=group.worldToLocal(bone('thigh'+sd).getWorldPosition(new THREE.Vector3()));
+    on('thigh'+sd,rbox(.056,.175,.144,.018),vestM,{pos:[hip.x+s*.096,hip.y-.194,hip.z]});
     // boots over the bare feet
     const fx = s * (F.foot.min.x + F.foot.max.x) / 2;
     on('foot' + sd, rbox(0.115, 0.1, F.foot.max.z - F.foot.min.z + 0.02, 0.035), bootM, { pos: [fx, 0.05, -(F.foot.min.z + F.foot.max.z) / 2], shadow: true });
-    on('calf' + sd, rbox(0.105, 0.16, 0.115, 0.03), bootM, { pos: [fx - s * 0.005, 0.17, -F.foot.min.z - 0.075] });
+    // The cuff overlaps the ankle pivot even with a fully flexed foot.
+    const pivot = group.worldToLocal(bone('foot'+sd).getWorldPosition(new THREE.Vector3()));
+    on('calf' + sd, rbox(.109,.187,.122,.036), bootM, {pos:[pivot.x,pivot.y+.062,pivot.z-.009]});
   }
   // head gear from the block-built operators, around the real head
   const headG = new THREE.Group(), hc = F.head.getCenter(new THREE.Vector3());
@@ -692,7 +730,8 @@ function buildRigged(id, accent) {
     put(k, rbox(0.03, 0.2, 0.024, 0.008), darkM, { pos: [0, -0.48, 0] });
     fix('spine_03', k);
   }
-  model.scale.set(bulk, 1, bulk);
+  // Keep the skeleton uniformly scaled so world-space joint rotations
+  // remain orthogonal. Put differences in build into the garment shell.
 
   // fingers: the clips do not move them, so curl them once around the grips
   for (const side of ['l', 'r']) for (const f of ['index', 'middle', 'ring', 'pinky']) for (const j of ['01', '02', '03']) {
@@ -750,9 +789,17 @@ function buildRigged(id, accent) {
   const legs = ['l','r'].map(side => {
     const hip = bone('thigh_' + side), knee = bone('calf_' + side), ankle = bone('foot_' + side);
     hip.getWorldPosition(tmpSh);
-    return { hip, knee, ankle, side: Math.sign(group.worldToLocal(tmpSh).x), rest: ankle.getWorldQuaternion(new THREE.Quaternion()) };
+    const sole = ankle.getWorldPosition(new THREE.Vector3()).y;
+    return { hip, knee, ankle, sole, point:new THREE.Vector3(), floor:NaN, anchor:new THREE.Vector3(NaN,0,0), side: Math.sign(group.worldToLocal(tmpSh).x), rest: ankle.getWorldQuaternion(new THREE.Quaternion()) };
   });
-  let slideAmt = 0;
+  const idle={}, stance={value:0,velocity:0}, pelvisDrop={value:0,velocity:0};
+  // The mixer skips writes for unchanged tracks. Restore the sampled rotation
+  // before mixing so additive lean and IK never build up on held frames.
+  const corrected=[...spineBones,headBone,...legs.flatMap(l=>[l.hip,l.knee,l.ankle]),
+    ...arms.flatMap(a=>[a.up,a.lo,a.hand])].map(b=>({b,q:b.quaternion.clone()}));
+  let slideAmt = 0, leanSide = 0, leanForward = 0, direction = 1;
+  let airborne = 0, landing = 0, previousY = 0;
+  const lean = new THREE.Quaternion(), leanAxis = new THREE.Vector3();
   const kneePole = new THREE.Vector3(), slideTarget = new THREE.Vector3(), footQ = new THREE.Quaternion();
   function poseSlide(yaw) {
     // Extend one foot and tuck the other. Blend back toward the
@@ -775,19 +822,21 @@ function buildRigged(id, accent) {
     }
   }
 
-  function animate(dt, speedIn = 0, crouching = false, sliding = false) {
-    dt = Math.min(dt, 0.05);
+  function animate(dt, speedIn = 0, crouching = false, sliding = false, grounded = true, vertical = 0, groundAt = null, floorY = group.position.y) {
+    dt = Math.min(dt, .125);
     t += dt;
     if (Number.isNaN(last.x) || firstFrame) { last.copy(group.position); firstFrame = false; }
     const dx = (group.position.x - last.x) / Math.max(dt, 1e-4), dz = (group.position.z - last.z) / Math.max(dt, 1e-4);
     last.copy(group.position);
     const yaw = group.rotation.y, cs = Math.cos(yaw), sn = Math.sin(yaw);
     const lvx = dx * cs - dz * sn, lvz = dx * sn + dz * cs; // right, back (in body space)
-    const k = 1 - Math.exp(-21 * dt);
+    const previousSide=vx;
+    const k = 1 - Math.exp(-32 * dt);
     vx += (clamp(lvx, -14, 14) - vx) * k; vz += (clamp(lvz, -14, 14) - vz) * k;
     const speed = Math.hypot(vx, vz);
     group.updateWorldMatrix(true, false);
 
+    for(const {b,q} of corrected) b.quaternion.copy(q);
     if (dying) { // play the fall once, then lie there
       dieT += dt;
       for (const key of Object.keys(act)) setW(key, key === 'death' ? 1 : 0);
@@ -799,46 +848,135 @@ function buildRigged(id, accent) {
       return;
     }
 
-    slideAmt += (Number(sliding) - slideAmt) * (1 - Math.exp(-18 * dt));
-    crouchAmt += ((crouching || sliding ? 1 : 0) - crouchAmt) * (1 - Math.exp(-16 * dt));
-    gait += (speed - gait) * (1 - Math.exp(-(speed < gait ? 20 : 14) * dt)); // a calmer copy of the speed, so the blend never pops
-    const sprinting = gait > 8.6 && !crouching && !sliding;
-    sprintAmt += ((sprinting ? 1 : 0) - sprintAmt) * (1 - Math.exp(-6 * dt));
+    if (grounded && airborne>.1 && previousY < -3) landing=clamp(-previousY/9,0,1);
+    previousY=grounded ? 0 : vertical;
+    landing*=Math.exp(-12*dt);
+    airborne+=((grounded ? 0 : 1)-airborne)*(1-Math.exp(-16*dt));
+    const oldCrouch=crouchAmt;
+    slideAmt += (Number(sliding)-slideAmt)*(1-Math.exp(-(sliding?24:15)*dt));
+    crouchAmt=settle(stance,crouching || sliding ? 1 : 0,sliding ? 40 : 28,dt);
+    const motion = Math.min(14,Math.hypot(dx,dz));
+    gait += (motion-gait)*(1-Math.exp(-23*dt));
+    const sprinting = sstep(7.3,9.6,gait)*(1-crouchAmt);
+    sprintAmt += (sprinting-sprintAmt)*(1-Math.exp(-13*dt));
     // The legs line up with the direction of travel, give or take half a turn: running backwards or changing strafe
     // side plays the same cycle the other way instead of spinning the hips round. The hips turn at most 60 degrees.
-    if (speed > 0.6) {
+    if (speed > 0.35) {
       let want = Math.atan2(vx, -vz);
       if (want > Math.PI / 2) want -= Math.PI; else if (want < -Math.PI / 2) want += Math.PI;
       // Near a pure strafe, tiny changes in velocity can flip the chosen
       // axis by 180 degrees. Keep the planted side until travel is clear.
       if (Math.abs(vz) < speed * .16 && Math.abs(legYaw) > .5) want = Math.sign(legYaw) * 1.05;
-      legYaw += (clamp(want, -1.05, 1.05) - legYaw) * (1 - Math.exp(-15 * dt));
-    } else legYaw += (0 - legYaw) * (1 - Math.exp(-5 * dt));
+      legYaw += (clamp(want, -1.05, 1.05) - legYaw) * (1 - Math.exp(-20 * dt));
+    } else legYaw *= Math.exp(-10 * dt);
     const hipYaw = clamp(legYaw, -1.05, 1.05);
     const along = vx * Math.sin(hipYaw) - vz * Math.cos(hipYaw); // speed along the way the legs point (negative = backwards)
     // blend: idle - walk - jog - sprint by speed, and the crouched pair
     const wIdle = clamp(1 - gait / GAIT[1], 0, 1), wWalk = tri(gait, GAIT[0], GAIT[1], GAIT[2]), wJog = tri(gait, GAIT[1], GAIT[2], GAIT[3]), wSprint = clamp((gait - GAIT[2]) / (GAIT[3] - GAIT[2]), 0, 1);
     const sum = wIdle + wWalk + wJog + wSprint || 1, st = (1 - crouchAmt) / sum;
-    const cMove = clamp(gait / 1.0, 0, 1) * (1 - slideAmt);
+    const cMove = sstep(.05,1.65,gait) * (1 - slideAmt);
     setW('idle', wIdle * st); setW('walk', wWalk * st); setW('jog', wJog * st); setW('sprint', wSprint * st);
     setW('crouchIdle', crouchAmt * (1 - cMove)); setW('crouchFwd', crouchAmt * cMove); setW('death', 0);
     // Advance by distance travelled even when the hips are still catching
     // up with a turn. Freeze the stride while gliding.
-    const travel = Math.min(Math.hypot(dx, dz), speed + 1.5) * (1 - slideAmt);
-    const wMove = Math.max(1e-3, wWalk + wJog + wSprint);
-    const stride = Math.max(1, (wWalk * STRIDE.walk + wJog * STRIDE.jog + wSprint * STRIDE.sprint) / wMove);
-    const natural = Math.max(0.75, (wWalk / 1.33 + wJog / 0.93 + wSprint / 0.67) / wMove);
-    const cadStand = Math.sign(along) * Math.min(travel / stride, natural * 1.42);
-    const cadCrouch = Math.sign(along) * Math.min(travel / STRIDE.crouchFwd, 1.38);
-    phase += (cadStand * (1 - crouchAmt) + cadCrouch * crouchAmt) * dt;
+    if (Math.abs(along)>.15) direction = Math.sign(along);
+    const travel = Math.min(motion,gait+2.5);
+    phase += direction*cadence(travel,crouchAmt)*(1-slideAmt)*(1-.94*airborne)*dt;
     for (const key of ['walk', 'jog', 'sprint', 'crouchFwd']) setT(key, phase + PHASE0[key]);
     setT('idle', t / act.idle.getClip().duration); setT('crouchIdle', t / act.crouchIdle.getClip().duration);
     model.rotation.y = Math.PI - hipYaw;
-    model.position.y = -.125 * slideAmt;
+    const quiet=(1-sstep(.06,1.5,gait))*(1-airborne)*(1-slideAmt)*(1-.68*crouchAmt);
+    idlePose(id,t,quiet,idle);
+    model.position.set(idle.shift,idle.rise-.125*slideAmt-.062*landing,0);
     mixer.update(0);
+    for(const {b,q} of corrected) q.copy(b.quaternion);
     if (slideAmt > .005) poseSlide(hipYaw);
-    // the chest keeps facing where the operator aims: the twist is shared by the three spine bones
-    if (Math.abs(hipYaw) > 0.01) for (const sb of spineBones) turnBone(sb, hipYaw / 3);
+    // Work in world space for support sampling. Keep a swinging foot high
+    // above the tread, and move the pelvis down when one leg needs more reach.
+    const terrain=groundAt && grounded && slideAmt<.05;
+    const forward=Math.sin(hipYaw), front=Math.cos(hipYaw);
+    let drop=0;
+    for(const leg of legs) {
+      if(!terrain) { leg.floor=leg.anchor.x=NaN; continue; }
+      const p=leg.ankle.getWorldPosition(leg.point);
+      // Settle each foot in world space once stationary. Release the
+      // contact during a turn or stance change to avoid twisting knees.
+      const anchor=leg.anchor;
+      if(gait>.35 || Math.abs(stance.velocity)>.32 || airborne>.08 || slideAmt>.01) anchor.x=NaN;
+      else {
+        if(!Number.isFinite(anchor.x) || Math.hypot(anchor.x-p.x,anchor.z-p.z)>.085) anchor.copy(p);
+        p.x=anchor.x; p.z=anchor.z;
+      }
+      const floor=groundAt(p.x,p.z,floorY);
+      if(!Number.isFinite(leg.floor) || Math.abs(leg.floor-floor)>.65) leg.floor=floor;
+      // Clear a rising edge quickly, lower the heel more gradually on descent.
+      leg.floor+=(floor-leg.floor)*(1-Math.exp(-(floor>leg.floor ? 56 : 24)*dt));
+      const gap=p.y-group.position.y-leg.sole-model.position.y;
+      leg.plant=1-sstep(.025,.145,gap);
+      leg.offset=leg.floor-group.position.y;
+      drop=Math.min(drop,leg.offset*leg.plant);
+    }
+    const sink=settle(pelvisDrop,Math.max(-.32,drop)*(1-airborne),32,dt);
+    model.position.y+=sink;
+    if ((terrain || airborne>.01 || landing>.01) && slideAmt<.05) {
+      const lift=sstep(-7,3,vertical);
+      for(const leg of legs) {
+        const {hip,knee,ankle,side,rest,sole}=leg;
+        hip.getWorldPosition(tmpSh); group.worldToLocal(tmpSh);
+        ankle.getWorldPosition(tmpHand); group.worldToLocal(tmpHand);
+        const reach=side*(.1+.19*lift);
+        slideTarget.set(forward*reach+front*side*.13,sole+lift*(side>0?.24:.15),-front*reach+forward*side*.13);
+        ankle.getWorldQuaternion(footQ);
+        let flatten=airborne*(1-.6*lift);
+        if(terrain) {
+          if(Number.isFinite(leg.anchor.x)) {
+            group.worldToLocal(leg.point);
+            tmpHand.x=leg.point.x; tmpHand.z=leg.point.z;
+          }
+          const plant=leg.plant;
+          const base=sole+leg.offset;
+          const swing=Math.max(0,tmpHand.y-sole-model.position.y);
+          tmpHand.y=base+(1-plant)*swing;
+          flatten+=plant*(1-airborne);
+        }
+        tmpHand.lerp(slideTarget,airborne);
+        kneePole.set(forward+side*.14*front,.45,-front+side*.14*forward);
+        group.getWorldQuaternion(_wq).multiply(_yq.setFromAxisAngle(UP,-hipYaw)).multiply(rest);
+        footQ.slerp(_wq,flatten);
+        ik(tmpSh,tmpHand,knee.position.length(),ankle.position.length(),kneePole,tmpEl);
+        aimBone(hip,knee,group.localToWorld(tmpEl));
+        aimBone(knee,ankle,group.localToWorld(tmpHand));
+        knee.getWorldQuaternion(_pq);
+        ankle.quaternion.copy(_pq.invert().multiply(footQ));
+      }
+    }
+    // Transfer weight into a start, brake or side step without tilting the
+    // feet. Spread the upper-body motion over the spine after the clip blend.
+    const beat = Math.sin(phase * 2 * Math.PI);
+    const weight = sstep(.2,3,gait)*(1-slideAmt);
+    const shift = clamp((crouchAmt-oldCrouch)/Math.max(dt,.001),-6,6);
+    const cut=clamp((vx-previousSide)/Math.max(dt,.001)/48,-1,1);
+    const balance = (clamp(vx/7,-1,1)*.16 + cut*.095)*(1-.6*airborne)*(1-.55*crouchAmt)
+      + beat*weight*(.022+.022*crouchAmt) - idle.shift*1.3;
+    const drive = clamp(-vz/8,-1,1)*.07 + clamp((speedIn-gait)/7,-1,1)*.075
+      + .04*sprintAmt + shift*.012 - .15*slideAmt + landing*.115 - .065*crouchAmt;
+    leanSide += (balance-leanSide)*(1-Math.exp(-14*dt));
+    leanForward += (drive-leanForward)*(1-Math.exp(-16*dt));
+    leanAxis.set(-leanForward*cs-leanSide*sn,0,leanForward*sn-leanSide*cs);
+    const amount=leanAxis.length();
+    lean.setFromAxisAngle(leanAxis.normalize(),amount/3);
+    if (Math.abs(hipYaw)>.001 || amount>.001)
+      for (const sb of spineBones) turnBone(sb,hipYaw/3,lean);
+
+    if (quiet>.001 || Math.abs(leanSide)>.001 || crouchAmt>.001) {
+      // Counterbalance the torso; keep the gaze steadier through a strafe.
+      const roll=idle.roll+.45*leanSide;
+      const pitch=idle.pitch+.24*crouchAmt*(1-slideAmt);
+      leanAxis.set(pitch*cs+roll*sn,0,-pitch*sn+roll*cs);
+      const angle=leanAxis.length();
+      lean.setFromAxisAngle(leanAxis.normalize(),angle);
+      turnBone(headBone,idle.yaw,lean);
+    }
 
     // gun: carried in front of the chest (so it follows the body's bob and crouch), lowered when sprinting, kicks when firing
     hitT = Math.max(0, hitT - dt * 4);
@@ -872,8 +1010,16 @@ function buildRigged(id, accent) {
     setFlash(on) { if (on && !flash) hitT = 1; flash = on; kit.uFlash.value = on ? 0.5 : 0; },
     kick() { kick = 1; },
     setWeapon,
-    die() { if (dying) return; model.position.y = 0; dying = true; dieT = 0; group.visible = true; gunHolder.visible = false; },
-    revive() { slideAmt = vx = vz = gait = legYaw = crouchAmt = sprintAmt = 0; shadow.material.opacity = 1; dying = false; dieT = 0; group.visible = true; gunHolder.visible = true; firstFrame = true; },
+    die() { if (dying) return; model.position.set(0,0,0); dying = true; dieT = 0; group.visible = true; gunHolder.visible = false; },
+    revive() {
+      stance.value=stance.velocity=pelvisDrop.value=pelvisDrop.velocity=0;
+      for(const l of legs) l.floor=l.anchor.x=NaN;
+      direction=1;
+      airborne=landing=previousY=leanSide=leanForward=0;
+      slideAmt = vx = vz = gait = legYaw = crouchAmt = sprintAmt = 0;
+      shadow.material.opacity = 1;
+      dying = false; dieT = 0; group.visible = true; gunHolder.visible = true; firstFrame = true;
+    },
     get dying() { return dying; },
   };
 }

@@ -112,3 +112,86 @@
 #settings button:focus-visible {outline:2px solid white;outline-offset:2px}
 #menu .lobby,#menu .lobbyBody,#menu .panel,#menu .row > * {min-width:0}
 #menu button:disabled {cursor:wait;opacity:.7}
+#menu #skins {display:grid;grid-template-columns:repeat(12,1fr);gap:9px}
+#menu #skins .sw {width:100%;border-radius:6px}
+#menu #skins .sw:nth-child(n+7) {grid-column:span 3}
+#menu #skins .sw:nth-child(-n+6) {grid-column:span 2}
+#showcase {min-width:0;flex:1;position:relative;border-radius:14px;padding:clamp(16px,2.5vw,40px);background:radial-gradient(ellipse at 50% 50%,color-mix(in srgb,var(--foil) 21%,#152032),transparent 70%),#081220f5;border:1px solid var(--rule)}
+#showcase h2 {font-size:clamp(27px,3.7vw,62px);letter-spacing:-.05em;margin:6px 0 0;line-height:1.1}
+#finishView {width:100%;height:auto;transform:scaleY(-1);filter:drop-shadow(0 -12px 12px #0007);margin:10px 0 18px}
+.previewNav {display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
+.previewNav strong {font-size:14px;text-align:center;min-width:115px}
+#menu .previewNav button {padding:0 12px;min-width:38px;height:38px;color:#fff;background:#ffffff0c;border:1px solid var(--rule);border-radius:6px;font:22px "Segoe UI",sans-serif}
+#menu #turnModel {font-size:13px;letter-spacing:0;text-transform:none}
+#menu .previewNav button:is(:hover,[aria-pressed=true]) {color:var(--ice);border-color:currentColor}
+@media(max-width:760px) {#showcase {width:100%;flex:none}}
+/* Keep Play and the finish picker together on laptop screens. */
+@media(min-width:761px) and (max-height:940px) {
+  #menu .lobbyBody:has(#showcase:not([hidden])) {padding:15px 0}
+  #menu .panel:has(#loadout:not([hidden])) {padding:18px 20px}
+  #menu #loadout label {margin-top:10px}
+  #menu #loadout .avatars {grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+  #menu #loadout .av {padding:4px 0;min-width:0}
+  #menu #loadout .av img {height:47px}
+  #menu #loadout .av span {font-size:10px;letter-spacing:0}
+  #menu #loadout:not([hidden]) ~ .matchActions {margin-top:13px;padding-top:13px}
+}
+#menu #operatorView {font-size:13px;letter-spacing:0;text-transform:none}
+#finishView {touch-action:pan-y;cursor:grab;margin-bottom:0}
+#finishView:active {cursor:grabbing}
+#finishView:focus-visible {outline:2px solid var(--ice)}
+#rotateHelp {text-align:center;color:var(--quiet);font-size:12px;margin:7px 0 16px}
+#menu #gloves {width:100%;padding:7px 9px}
+#loading {flex-direction:column;background-size:cover;background-position:center;isolation:isolate;gap:8px}
+#loading::before {content:"";position:absolute;inset:0;background:linear-gradient(#04102066,#031021dd);z-index:-1}
+#loading small {font-weight:800;color:#66fff2;text-transform:uppercase}
+#loading strong {font-size:clamp(26px,6vw,76px);letter-spacing:-.04em}
+@media(prefers-reduced-motion:no-preference) {
+  #loading strong {animation:loadReveal .65s ease-out both}
+  @keyframes loadReveal {from {opacity:.2;transform:translateY(12px)}}
+}
+@media(max-height:820px) {
+  #menu #loadout label {margin:8px 0 5px}
+  #menu #loadout .sw {height:26px}
+  #menu #loadout #tints .sw {width:26px}
+}
+
+/* The tour uses the normal game canvas behind a modal caption. */
+.tourLaunch,.tourCaption,.tourControls {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#menu #openTour,.tourControls button {
+  color:#f2ffff;background:#061420cf;border:1px solid #bcffff70;border-radius:6px;
+  letter-spacing:.02em;font-size:13px;font-weight:700;padding:9px 13px;box-shadow:none
+}
+#menu #openTour:hover,.tourControls button:hover {border-color:#59fff0;color:#59fff0}
+.touring #menu {visibility:hidden}
+#tour {width:100%;max-width:none;height:100dvh;max-height:none;margin:0;padding:clamp(20px,5vw,80px);
+  color:white;background:linear-gradient(#030b1933,transparent 24%,transparent 55%,#030b19ed);
+  border:none;text-align:left;font-family:"Segoe UI",system-ui,sans-serif}
+#tour::backdrop {background:transparent}
+#tour[open] {display:flex;flex-direction:column;justify-content:flex-end}
+.tourCaption {justify-content:space-between;gap:18px}
+#tourLabel {font-weight:800;color:#79fff6;letter-spacing:.13em;text-transform:uppercase;text-shadow:0 2px 6px #000}
+#tourTitle {font-size:clamp(34px,5vw,76px);letter-spacing:-.045em;margin:4px 0 0;line-height:1.04}
+.tourControls button {height:44px;min-width:44px;font-size:20px}
+.tourControls button:focus-visible {outline:2px solid white;outline-offset:3px}
+#exitTour {font-size:14px}
+#tourProgress {appearance:none;width:100%;height:3px;border:0;background:#ffffff38;margin-top:24px;accent-color:#58f3eb}
+#tourProgress::-webkit-progress-bar {background:transparent}
+#tourProgress::-webkit-progress-value {background:#58f3eb}
+#tourProgress::-moz-progress-bar {background:#58f3eb}
+#playerCard {display:flex;align-items:center;gap:clamp(8px,1.5vw,24px);border-left:3px solid var(--foil);padding:11px 14px;
+  background:linear-gradient(105deg,color-mix(in srgb,var(--foil) 18%,#142238),#091323);border-radius:5px}
+#playerCard div {display:grid;gap:2px;text-align:center}
+#playerCard .cardIdentity {flex:1;min-width:0;text-align:left}
+#playerCard strong {font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+#playerCard span {font-size:11px;color:#c5d6e6}
+#scoreboard {max-height:86dvh;overflow:auto}
+#scoreboard .scorePortrait {width:28px;height:28px;vertical-align:middle;margin-right:10px;object-fit:cover;object-position:50% 15%;border-radius:4px;background:#152436;border-bottom:2px solid var(--identity)}
+@media(max-width:1000px) {
+  #playerCard {display:grid;grid-template-columns:repeat(3,1fr)}
+  #playerCard .cardIdentity {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
+}
+@media(max-width:520px) {
+  #scoreboard {min-width:0;width:95vw}
+  #scoreboard td,#scoreboard th {padding:4px}
+}

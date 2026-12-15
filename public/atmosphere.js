@@ -69,12 +69,39 @@ export function trimMaterial({
 }
 
 // ------------------------------------------------------------------ sky
-export function makeSky(cfg) {
+// Seamless octave noise shared by both cloud decks. Build once instead of
+// running twenty sine hashes for every sky pixel every frame.
+let cloudField;
+function cloudTexture() {
+  if (cloudField) return cloudField;
+  const n=256, data=new Uint8Array(n*n);
+  let seed=679;
+  for(let cells=8; cells<=128; cells*=2) {
+    const noise=Float32Array.from({length:cells*cells},()=> (seed=seed*16807%2147483647)/2147483647);
+    const at=(x,y)=>noise[(y%cells)*cells+x%cells];
+    for(let y=0;y<n;y++) for(let x=0;x<n;x++) {
+      const u=x*cells/n,v=y*cells/n,i=Math.floor(u),j=Math.floor(v);
+      const a=THREE.MathUtils.smoothstep(u-i,0,1), b=THREE.MathUtils.smoothstep(v-j,0,1);
+      const lo=at(i,j)*(1-a)+at(i+1,j)*a;
+      const hi=at(i,j+1)*(1-a)+at(i+1,j+1)*a;
+      data[y*n+x]+=Math.round((lo*(1-b)+hi*b)*1024/cells);
+    }
+  }
+  cloudField=new THREE.DataTexture(data,n,n,THREE.RedFormat);
+  cloudField.wrapS=cloudField.wrapT=THREE.RepeatWrapping;
+  cloudField.magFilter=THREE.LinearFilter;
+  cloudField.minFilter=THREE.LinearMipmapLinearFilter;
+  cloudField.generateMipmaps=true;
+  cloudField.needsUpdate=true;
+  return cloudField;
+}
+
+export function makeSky(cfg, still=false) {
   const v3 = (a) => new THREE.Vector3(...a);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
-      uTime,
+      uTime: still ? {value:0} : uTime, uCloudField:{value:cloudTexture()},
       uTop: { value: v3(cfg.top) }, uMid: { value: v3(cfg.mid) }, uHor: { value: v3(cfg.hor) }, uHorSun: { value: v3(cfg.horSun) },
       uSunDir: { value: v3(cfg.sunDir).normalize() }, uSunGlow: { value: v3(cfg.sunGlow) },
       uCloudDark: { value: v3(cfg.cloudDark) }, uCloudLit: { value: v3(cfg.cloudLit) },
@@ -90,19 +117,9 @@ export function makeSky(cfg) {
       varying vec3 vDir;
       uniform float uTime, uClouds;
       uniform vec3 uTop, uMid, uHor, uHorSun, uSunDir, uSunGlow, uCloudDark, uCloudLit, uBelow;
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 p) {
-        vec2 i = floor(p), f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-      }
-      float fbm(vec2 p) {
-        float v = 0.0, a = 0.5;
-        for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }
-        return v;
-      }
+      uniform sampler2D uCloudField;
       void main() {
-        float h = vDir.y;
+        float h = normalize(vDir).y;
         vec2 flatSun = normalize(uSunDir.xz + 1e-4);
         float toSun = max(dot(normalize(vDir.xz + 1e-4), flatSun), 0.0);
         vec3 hor = mix(uHor, uHorSun, toSun);
@@ -110,11 +127,16 @@ export function makeSky(cfg) {
         col = mix(hor, col, smoothstep(-0.02, 0.3, h));
         col += uSunGlow * pow(max(dot(vDir, uSunDir), 0.0), 64.0) * 1.5;   // sun glow
         col += uSunGlow * pow(max(dot(vDir, uSunDir), 0.0), 900.0) * 6.0;  // sun disc
-        vec2 uv = vDir.xz / (h + 0.18) * 1.6 + vec2(uTime * 0.021, uTime * 0.007);
-        float cl = smoothstep(0.39, 0.84, fbm(uv));
-        cl *= .91 + .09*sin(uv.x*3.1+uv.y*2.4+uTime*.18);
-        vec3 cloudCol = mix(uCloudDark, uCloudLit, toSun * (1.0 - smoothstep(0.0, 0.5, h)) + 0.25 * step(0.5, uSunDir.y));
-        col = mix(col, cloudCol, cl * smoothstep(0.0, 0.25, h) * uClouds);
+        vec2 uv = vDir.xz / (max(h,0.)+.18)*.235;
+        vec2 drift = vec2(.0036,.0013)*uTime;
+        float bank = texture2D(uCloudField,uv+drift).r;
+        float veil = texture2D(uCloudField,uv*2.6+drift*1.52+.34).r;
+        float light = texture2D(uCloudField,uv+drift+flatSun*.014).r;
+        float cl = smoothstep(.415,.76,bank*.79+veil*.21);
+        float edge = clamp((bank-light)*3.6,0.,1.);
+        vec3 cloudCol=mix(uCloudDark,uCloudLit,clamp(.24+.38*toSun+.42*edge+.12*veil,0.,1.));
+        cloudCol+=uSunGlow*edge*.32*pow(toSun,5.);
+        col=mix(col,cloudCol,cl*smoothstep(.015,.23,h)*uClouds);
         col = mix(uBelow, col, smoothstep(-0.15, 0.0, h));
         gl_FragColor = vec4(col, 1.0);
       }`,
@@ -460,9 +482,17 @@ export function floorTextures(maxAniso) {
 
 // ------------------------------------------------------------------ final grade
 // Runs after tone mapping: preserve peripheral detail and lift the darkest tones.
-export function makeGradePass() {
+export function makeGradePass(id) {
+  // RGB offsets for midtones. Keep black, white and the separate HUD neutral.
+  const grades = {
+    split:[.034,-.005,.009], bazaar:[.039,.012,-.032],
+    foundry:[.035,-.006,-.022], facility:[-.022,.014,.03],
+    forest:[-.014,.023,-.006], coast:[-.016,.018,.026],
+    sakura:[.034,-.009,.019], frost:[-.022,.003,.043],
+  };
+  const tone = new THREE.Vector3(...(grades[id] || [0,0,0]));
   return new ShaderPass({
-    uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uFxaa: { value: 0 } },
+    uniforms: { uTone:{value:tone}, tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uFxaa: { value: 0 } },
     vertexShader: /* glsl */`
       varying vec2 vUv;
       void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -470,6 +500,7 @@ export function makeGradePass() {
       uniform sampler2D tDiffuse;
       uniform vec2 uRes;
       uniform float uFxaa;
+      uniform vec3 uTone;
       varying vec2 vUv;
       const vec3 LUMA = vec3(0.299, 0.587, 0.114);
       // FXAA (the classic "lite" version): finds edges by brightness and blends along them. Cheap anti-aliasing.
@@ -496,7 +527,8 @@ export function makeGradePass() {
         vec2 c = vUv - 0.5;
         vec3 col = uFxaa > 0.5 ? fxaa(vUv) : texture2D(tDiffuse, vUv).rgb;
         float l = dot(col, LUMA);
-        col = mix(vec3(l), col, 1.035);
+        col = mix(vec3(l), col, 1.045);
+        col += uTone * (4. * l * max(0., 1. - l));
         col += vec3(0.018, 0.021, 0.026) * (1.0 - smoothstep(0.0, 0.32, l));
         col *= 1.0 - 0.075 * smoothstep(0.36, 0.72, length(c));
         gl_FragColor = vec4(col, 1.0);

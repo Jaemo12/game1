@@ -1,10 +1,9 @@
-import { breeze, cableMotion, fallingLeaves } from './weather.js';
+import { breeze, cableMotion } from './weather.js';
 import * as T from 'three';
 
 // Small instanced scenery library for the two mountain districts. All props
 // occupy solid cells, are flush with walls, or hang above the playable space.
 export function mountainDistrict(scene,map,bays,murals,high) {
-  fallingLeaves(scene,map,high);
   const snow=map.id==='frost', h=map.wallHeight;
   const at=i=>(i+.5)*map.size/map.grid.length-map.size/2;
   let seed=snow?6217:9811;

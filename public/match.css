@@ -56,3 +56,28 @@
     100% {transform:none}
   }
 }
+/* Contrast over snow, lamps and reflective equipment. */
+#bottom {padding:9px 17px 9px 12px;align-items:center;gap:12px;border-left:3px solid #67f5e7;background:linear-gradient(90deg,#061522eb,#07172ca8);border-radius:5px}
+#bottom.critical {border-color:#ff5745;background:linear-gradient(90deg,#481626eb,#1e0d18bb)}
+#hpnum,#ammo .n {font-size:35px;text-shadow:0 1px 5px #03111c;font-weight:800}
+#hpbar {width:clamp(94px,14vw,206px);margin:0;height:9px;border-radius:2px;background:#fff3;mask:repeating-linear-gradient(90deg,#000 0 calc(10% - 2px),transparent calc(10% - 2px) 10%)}
+#hpfill {background:linear-gradient(90deg,#24d1be,#a0ffeb)}
+#ammo {padding:9px 12px 9px 0;border-right:3px solid var(--wc);background:linear-gradient(90deg,transparent calc(100% - 215px),#05101ecc);border-radius:5px}
+#ammo .w,#ammo .m {opacity:1;text-shadow:0 1px 4px black}
+#slots span:not(.none) {opacity:.87;background:#08121ee8}
+#slots span.on {opacity:1;box-shadow:none}
+#feed div {background:#071322e6;border-left:3px solid #8797ae;border-radius:4px;font-size:13px;line-height:1.45}
+#feed .personal {border-color:#77f7ea;background:#0d2934f2}
+#callout {background:#061020c9;padding:4px;border-radius:4px}
+@media(max-width:640px) {
+  #bottom,#ammo {bottom:12px}
+  #bottom {left:10px;padding:6px;gap:6px}
+  #ammo {right:10px}
+  #hpbar {width:60px}
+  #hpnum,#ammo .n {font-size:26px}
+}
+#endMvp {border-left:3px solid var(--winner);background:linear-gradient(110deg,color-mix(in srgb,var(--winner) 19%,#10253c),#0d1c2e)}
+#endTable .placement {display:inline-grid;place-items:center;margin-right:10px;width:22px;height:22px;font-size:12px;font-weight:800;color:#a5b5c9}
+#endTable .placement:is([data-place="1"],[data-place="2"],[data-place="3"]) {background:#d7946a;color:#0c1825;clip-path:polygon(50% 0,100% 18%,95% 72%,50% 100%,5% 72%,0 18%)}
+#endTable .placement[data-place="1"] {background:#ffda81}
+#endTable .placement[data-place="2"] {background:#d3e5f3}

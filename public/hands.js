@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ripstop } from './operator-fabric.js';
+import { ripstop, gloveGrain } from './operator-fabric.js';
 
 // Camera-space costume. All anchors are in the game's viewmodel coordinates.
 // Each glove is a single mesh, with the sleeve following its wrist independently.
@@ -112,9 +112,12 @@ const support = {
 export function makeHands(scene, vm) {
   const cloth = ripstop().clone();
   cloth.repeat.set(2.2,3.8);
-  const leather = new THREE.MeshStandardMaterial({vertexColors:true,roughness:.65});
+  const grain=gloveGrain();
+  const leather = new THREE.MeshStandardMaterial({
+    vertexColors:true,roughness:.78,roughnessMap:grain,bumpMap:grain,bumpScale:.00018
+  });
   leather.color.setScalar(.78);
-  const clothMat = new THREE.MeshStandardMaterial({map:cloth,color:0x38465a,roughness:.86});
+  const clothMat = new THREE.MeshStandardMaterial({map:cloth,bumpMap:cloth,bumpScale:.00022,color:0x38465a,roughness:.86});
   const cuffMat = new THREE.MeshStandardMaterial({color:0x171e27,roughness:.62});
   const trim = new THREE.MeshStandardMaterial({color:0x539da8,roughness:.47,metalness:.32});
   const root = new THREE.Group();
@@ -219,5 +222,16 @@ export function makeHands(scene, vm) {
     }
   }
 
+  pose.finish = (id) => {
+    const palette = {
+      graphite:[0xe5e5e5,0x38465a,0x171e27],
+      polar:[0xfffbf2,0xc2d5df,0x596579],
+      ember:[0xff9381,0x672536,0x2e141a],
+      grove:[0xb2dfa3,0x3b553e,0x182c25],
+    }[id] || [0xe5e5e5,0x38465a,0x171e27];
+    leather.color.set(palette[0]);
+    clothMat.color.set(palette[1]);
+    cuffMat.color.set(palette[2]);
+  };
   return pose;
 }

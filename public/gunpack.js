@@ -44,6 +44,8 @@ const PANEL = 0x8a919d;
 const frameMat = new THREE.MeshStandardMaterial({ color: 0x1b1d23, roughness: 0.5, metalness: 0.55 });
 const vmPanel = new THREE.MeshStandardMaterial({ color: PANEL, roughness: 0.42, metalness: 0.5 });
 // Recolour the midtones in the baked models while retaining edge wear and dark seams.
+import { coat } from './finishes.js';
+coat(vmPanel);
 const finishTint = { value: new THREE.Color(1,1,1) };
 function dressModel(m) {
   if (!m.isMesh) return;
@@ -72,6 +74,7 @@ function dressModel(m) {
     `);
   };
   mat.customProgramCacheKey = () => 'arena-satin-v2';
+  coat(mat, true);
 }
 const vmGlow = {}; // id -> { m, c }: the futuristic set's light strips
 const glowMat = (c, k = 1.5) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) });

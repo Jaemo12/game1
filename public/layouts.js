@@ -89,9 +89,13 @@ export function buildLayout(spec, { height = 5, wall = 'concrete', color = 0xb8b
   for (const [x, z, dir, y0 = 0, y1 = 1.25] of spec.stairs || []) { // four steps per cell, each low enough to walk up
     if (g[z]?.[x] !== '.') throw new Error(`${spec.name}: stairs at ${x},${z} are not on the floor`);
     const dx = dir === 'E' ? 1 : dir === 'W' ? -1 : 0, dz = dir === 'S' ? 1 : dir === 'N' ? -1 : 0, n = 4, t = CELL / n;
+    // Against a wall, allow room to enter the first tread sideways and turn.
+    const landing = g[z-dz]?.[x-dx] === '#' ? CELL*.4 : t;
+    const tread = (CELL-landing)/(n-1);
     for (let i = 0; i < n; i++) {
-      const off = -CELL / 2 + (i + 0.5) * t;
-      boxes.push({ x: cx(x) + dx * off, z: cx(z) + dz * off, y: 0, w: dx ? t : CELL, h: y0 + ((i + 1) * (y1 - y0)) / n, d: dz ? t : CELL, t: wall, p: color });
+      const depth = i===0 ? landing : tread;
+      const off = -CELL / 2 + (i===0 ? landing/2 : landing+(i-.5)*tread);
+      boxes.push({ x: cx(x) + dx * off, z: cx(z) + dz * off, y: 0, w: dx ? depth : CELL, h: y0 + ((i + 1) * (y1 - y0)) / n, d: dz ? depth : CELL, t: wall, p: color });
     }
   }
 
@@ -175,7 +179,7 @@ export const LAYOUTS = {
       ['A',5,7],['B',26,7],...row([12,14,16,18,19],2,'d'),...row([11,13,15,17,20],29,'a'),
       ['f',2,6],['f',29,8],['f',17,9],['f',8,16],['f',13,21],['f',4,24],['f',23,18],['f',28,24],
       ['C',7,7],['c',7,8],['h',3,5],['barrel',8,10],['v',24,6],['C',28,8],['c',28,7],
-      ['c',12,4],['C',13,10],['c',18,11],['h',15,16],['C',16,21],['c',15,21],
+      ['c',12,4],['C',13,10],['c',18,11],['h',15,15],['C',16,21],['c',15,21],
       ['barrel',4,16],['bench',9,17],['C',8,23],['h',4,22],['C',27,13],['c',26,13],
       ['v',23,16],['barrel',29,21],['c',22,24],['h',18,28],['c',12,27],
       ['+',2,17],['+',29,12],['+',18,8],['=',8,25],['=',20,20],['=',4,9],['=',29,6],
