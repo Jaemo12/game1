@@ -4,6 +4,7 @@
 //
 // To add an avatar: add an entry to AVATARS and a look in LOOKS (and, for a new head type, a case in buildHead).
 import * as THREE from 'three';
+import { ripstop, carrierPanel } from './operator-fabric.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
@@ -176,12 +177,20 @@ function buildHead(kind, look, kit, accent, parts, real = false) { // real: ther
   } else if (kind === 'helmet') { // full tactical helmet, dark visor, chin guard
     face.material = mat(0x24262a, { rough: 0.5, metal: 0.4 });
     put(head, sph(0.125, 14, 10), mat(look.vest, { rough: 0.55, metal: 0.3 }), { pos: [0, 0.03, 0.005], scale: [0.98, 0.95, 1.05], outline: true });
-    put(head, rbox(0.2, 0.06, 0.07), glow(accent, 2.0), { pos: [0, 0.02, -0.105], outline: false });
+    put(head, rbox(0.209, 0.07, 0.073, 0.023), mat(0x141c29, { rough: 0.17, metal: 0.6 }), { pos: [0, 0.022, -0.101] });
+    put(head, rbox(0.168, 0.021, 0.012, 0.005), glow(accent, 1.45), { pos: [0, 0.024, -0.137] });
     put(head, rbox(0.15, 0.05, 0.08), dark, { pos: [0, -0.06, -0.085] });
     put(head, rbox(0.02, 0.06, 0.18), mat(look.suit, { rough: 0.6 }), { pos: [0, 0.14, 0] }); // top rail
     for (const s of [-1, 1]) put(head, rbox(0.03, 0.07, 0.06), dark, { pos: [s * 0.125, 0.0, 0.0] }); // ear comms
   } else if (kind === 'visor') { // smooth white faceplate with an LED visor band and an antenna
     face.material = mat(0xe6e9ef, { rough: 0.35, metal: 0.2 });
+    if (real) {
+      // Cover the crown and the base of the skull without pushing the visor forward.
+      face.scale.set(1.05, 1.22, 1.13);
+      face.position.z = 0.016;
+      put(head, rbox(0.17, 0.035, 0.06), dark, { pos: [0, -0.021, 0.098] });
+      put(head, rbox(0.107, 0.01, 0.02, 0.004), glow(accent, 1.15), { pos: [0, -0.02, 0.125] });
+    }
     put(head, rbox(0.17, 0.07, 0.05), mat(0x0c0e14, { rough: 0.15, metal: 0.8 }), { pos: [0, 0.02, -0.1] });
     put(head, rbox(0.15, 0.022, 0.012), glow(accent, 2.6), { pos: [0, 0.02, -0.126], outline: false });
     put(head, cyl(0.006, 0.006, 0.18), dark, { pos: [0.08, 0.16, 0.02], rot: [0, 0, -0.1] });
@@ -464,7 +473,7 @@ function buildProcedural(id, accent) {
     kick() { kick = 1; },
     setWeapon,
     die() { if (dying) return; dying = true; dieT = 0; group.visible = true; },
-    revive() { gait = 0; legYaw = 0; shadow.material.opacity = 1; dying = false; dieT = 0; group.visible = true; body.position.set(0, 0, 0); body.rotation.set(0, 0, 0); firstFrame = true; },
+    revive() { vx = vz = crouchAmt = sprintAmt = 0; shadow.material.opacity = 1; dying = false; dieT = 0; group.visible = true; body.position.set(0, 0, 0); body.rotation.set(0, 0, 0); firstFrame = true; },
     get dying() { return dying; },
   };
 }
@@ -566,11 +575,13 @@ function bodyMaterial(B, look, kit, accent) {
   const cols = [look.suit, look.pants, look.boots, look.gloves].map((c) => new THREE.Color(c));
   const uRim = { value: hdr(accent, 0.3) };
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uFlash: kit.uFlash, uRim, uSuit: { value: cols[0] }, uPants: { value: cols[1] }, uBoots: { value: cols[2] }, uGloves: { value: cols[3] } });
+    Object.assign(sh.uniforms, { uCloth: { value: ripstop() }, uFlash: kit.uFlash, uRim, uSuit: { value: cols[0] }, uPants: { value: cols[1] }, uBoots: { value: cols[2] }, uGloves: { value: cols[3] } });
     sh.vertexShader = 'attribute vec4 region;\nvarying vec4 vRegion;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRegion = region;');
-    sh.fragmentShader = 'uniform float uFlash;\nuniform vec3 uRim, uSuit, uPants, uBoots, uGloves;\nvarying vec4 vRegion;\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform sampler2D uCloth;\nuniform float uFlash;\nuniform vec3 uRim, uSuit, uPants, uBoots, uGloves;\nvarying vec4 vRegion;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
   float opShade = 0.8 + 0.5 * dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)); // keep a little of the painted shading
+  float weave = texture2D(uCloth, vMapUv * 4.0).r;
+  opShade *= 0.61 + 0.79 * weave;
   diffuseColor.rgb = mix(diffuseColor.rgb, uSuit * opShade, vRegion.x);
   diffuseColor.rgb = mix(diffuseColor.rgb, uPants * opShade, vRegion.y);
   diffuseColor.rgb = mix(diffuseColor.rgb, uBoots * opShade, vRegion.z);
@@ -578,7 +589,7 @@ function bodyMaterial(B, look, kit, accent) {
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   totalEmissiveRadiance += uRim * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0) + vec3(uFlash);`);
   };
-  m.customProgramCacheKey = () => 'op-body-v1';
+  m.customProgramCacheKey = () => 'op-body-v2';
   return m;
 }
 
@@ -613,13 +624,24 @@ function buildRigged(id, accent) {
     return obj;
   };
   const on = (boneName, g, material, opts) => fix(boneName, put(gear, g, material, opts));
-  const vestM = mat(look.vest, { rough: 0.6, metal: 0.2 }), darkM = mat(0x1a1c22, { rough: 0.6, metal: 0.3 }), patch = glow(accent, 2.4), bootM = mat(look.boots, { rough: 0.55, metal: 0.1 });
+  const vestM = mat(look.vest, { rough: 0.68, metal: 0.12 }), darkM = mat(0x1a1c22, { rough: 0.6, metal: 0.3 }), patch = glow(accent, 2.4), bootM = mat(look.boots, { rough: 0.55, metal: 0.1 });
+  vestM.map = ripstop();
+  vestM.color.multiplyScalar(1.75);
   // model space -> ours: x and z change sign
   const cHW = F.chest.max.x, cFront = -F.chest.max.z, cBack = -F.chest.min.z, cY = (F.chest.min.y + F.chest.max.y) / 2 - 0.02;
   const wHW = F.waist.max.x, wFront = -F.waist.max.z, wBack = -F.waist.min.z, wTop = F.waist.max.y;
   on('spine_03', rbox(cHW * 2 + 0.02, 0.3, cBack - cFront + 0.05, 0.05), vestM, { pos: [0, cY, (cFront + cBack) / 2], shadow: true });
   for (const x of [-0.1, 0, 0.1]) on('spine_02', rbox(0.075, 0.09, 0.05, 0.015), darkM, { pos: [x, wTop - 0.02, wFront - 0.03] });
-  on('spine_03', rbox(0.14, 0.05, 0.012, 0.006), patch, { pos: [0, cY + 0.07, cFront - 0.031] });
+  const number = AVATARS.findIndex(a => a.id === id);
+  const plate = mat(0xf2f4ff, { rough: 0.84 });
+  plate.map = carrierPanel(number);
+  const badge = cached('carrier-label', () => new THREE.PlaneGeometry(0.185, 0.177));
+  on('spine_03', badge, plate, { pos: [0, cY, cFront - 0.027], rot: [0, Math.PI, 0] });
+  on('spine_03', badge, plate, { pos: [0, cY + (look.pack ? 0 : 0.02), cBack + (look.pack ? 0.147 : 0.097)] });
+  for (const side of [-1, 1]) {
+    on('spine_03', rbox(0.043, 0.27, 0.036), darkM, { pos: [side * (cHW - 0.044), cY + 0.014, cFront - 0.019], rot: [0, 0, -side * 0.105] });
+  }
+  on('spine_03', rbox(0.15, 0.022, 0.012, 0.005), patch, { pos: [0, cY + 0.111, cFront - 0.031] });
   on('pelvis', rbox(wHW * 2 + 0.03, 0.05, wBack - wFront + 0.03, 0.015), darkM, { pos: [0, wTop - 0.17, (wFront + wBack) / 2] });
   on('pelvis', rbox(0.07, 0.12, 0.08, 0.015), darkM, { pos: [wHW + 0.035, wTop - 0.23, 0] });
   if (look.pack) on('spine_03', rbox(0.27, 0.32, 0.13, 0.03), darkM, { pos: [0, cY, cBack + 0.08], shadow: true });
@@ -677,7 +699,7 @@ function buildRigged(id, accent) {
   const chest = bone('spine_03'), spineBones = [bone('spine_01'), bone('spine_02'), bone('spine_03')];
   const arms = ['l', 'r'].map((s) => { // index 0 = our left hand (support), 1 = our right hand (trigger)
     const up = bone('upperarm_' + s), lo = bone('lowerarm_' + s), hand = bone('hand_' + s);
-    return { up, lo, hand, l1: lo.position.length(), l2: hand.position.length() };
+    return { up, lo, hand, palm: bone('middle_01_' + s), l1: lo.position.length(), l2: hand.position.length() };
   });
   // which of the model's arms is on our left? (after the half turn the names may be swapped)
   arms[0].up.getWorldPosition(_p0); group.worldToLocal(_p0);
@@ -707,10 +729,38 @@ function buildRigged(id, accent) {
   let vx = 0, vz = 0, firstFrame = true;
   const tmpSh = new THREE.Vector3(), tmpHand = new THREE.Vector3(), tmpEl = new THREE.Vector3();
   const poleLeft = new THREE.Vector3(-0.6, -0.8, 0.5), poleRight = new THREE.Vector3(0.6, -0.8, 0.5);
-  const wristR = new THREE.Vector3(0.015, -0.03, 0.075), wristL = new THREE.Vector3(-0.035, -0.05, 0.04);
+  const wristR = new THREE.Vector3(0.015, -0.03, 0.075), wristL = new THREE.Vector3(-0.035, -0.038, 0.065);
   const tri = (x, a, b, c) => clamp(x <= b ? (x - a) / (b - a) : (c - x) / (c - b), 0, 1);
 
-  function animate(dt, speedIn = 0, crouching = false) {
+  const legs = ['l','r'].map(side => {
+    const hip = bone('thigh_' + side), knee = bone('calf_' + side), ankle = bone('foot_' + side);
+    hip.getWorldPosition(tmpSh);
+    return { hip, knee, ankle, side: Math.sign(group.worldToLocal(tmpSh).x), rest: ankle.getWorldQuaternion(new THREE.Quaternion()) };
+  });
+  let slideAmt = 0;
+  const kneePole = new THREE.Vector3(), slideTarget = new THREE.Vector3(), footQ = new THREE.Quaternion();
+  function poseSlide(yaw) {
+    // Extend one foot and tuck the other. Blend back toward the
+    // level boot orientation from the bind pose as the heels plant.
+    const sn = Math.sin(yaw), cs = Math.cos(yaw);
+    for (const { hip, knee, ankle, side, rest } of legs) {
+      hip.getWorldPosition(tmpSh); group.worldToLocal(tmpSh);
+      ankle.getWorldPosition(tmpHand); group.worldToLocal(tmpHand);
+      ankle.getWorldQuaternion(footQ);
+      group.getWorldQuaternion(_wq).multiply(_yq.setFromAxisAngle(UP, -yaw)).multiply(rest);
+      footQ.slerp(_wq, slideAmt);
+      const reach = side > 0 ? .72 : .21;
+      tmpHand.lerp(slideTarget.set(sn * reach + cs * side * .18, .115, -cs * reach + sn * side * .18), slideAmt);
+      kneePole.set(sn + side * .38 * cs, 1, -cs + side * .38 * sn);
+      ik(tmpSh, tmpHand, knee.position.length(), ankle.position.length(), kneePole, tmpEl);
+      aimBone(hip, knee, group.localToWorld(tmpEl));
+      aimBone(knee, ankle, group.localToWorld(tmpHand));
+      knee.getWorldQuaternion(_pq);
+      ankle.quaternion.copy(_pq.invert().multiply(footQ));
+    }
+  }
+
+  function animate(dt, speedIn = 0, crouching = false, sliding = false) {
     dt = Math.min(dt, 0.05);
     t += dt;
     if (Number.isNaN(last.x) || firstFrame) { last.copy(group.position); firstFrame = false; }
@@ -718,8 +768,8 @@ function buildRigged(id, accent) {
     last.copy(group.position);
     const yaw = group.rotation.y, cs = Math.cos(yaw), sn = Math.sin(yaw);
     const lvx = dx * cs - dz * sn, lvz = dx * sn + dz * cs; // right, back (in body space)
-    const k = 1 - Math.exp(-12 * dt);
-    vx += (clamp(lvx, -9, 9) - vx) * k; vz += (clamp(lvz, -9, 9) - vz) * k;
+    const k = 1 - Math.exp(-21 * dt);
+    vx += (clamp(lvx, -14, 14) - vx) * k; vz += (clamp(lvz, -14, 14) - vz) * k;
     const speed = Math.hypot(vx, vz);
     group.updateWorldMatrix(true, false);
 
@@ -734,39 +784,44 @@ function buildRigged(id, accent) {
       return;
     }
 
-    crouchAmt += ((crouching ? 1 : 0) - crouchAmt) * (1 - Math.exp(-10 * dt));
-    gait += (speed - gait) * (1 - Math.exp(-7 * dt)); // a calmer copy of the speed, so the blend never pops
-    const sprinting = gait > 8.6 && !crouching;
+    slideAmt += (Number(sliding) - slideAmt) * (1 - Math.exp(-18 * dt));
+    crouchAmt += ((crouching || sliding ? 1 : 0) - crouchAmt) * (1 - Math.exp(-16 * dt));
+    gait += (speed - gait) * (1 - Math.exp(-(speed < gait ? 20 : 14) * dt)); // a calmer copy of the speed, so the blend never pops
+    const sprinting = gait > 8.6 && !crouching && !sliding;
     sprintAmt += ((sprinting ? 1 : 0) - sprintAmt) * (1 - Math.exp(-6 * dt));
     // The legs line up with the direction of travel, give or take half a turn: running backwards or changing strafe
     // side plays the same cycle the other way instead of spinning the hips round. The hips turn at most 60 degrees.
     if (speed > 0.6) {
       let want = Math.atan2(vx, -vz);
       if (want > Math.PI / 2) want -= Math.PI; else if (want < -Math.PI / 2) want += Math.PI;
-      let d = want - legYaw;
-      if (d > Math.PI / 2) d -= Math.PI; else if (d < -Math.PI / 2) d += Math.PI;
-      legYaw += d * (1 - Math.exp(-9 * dt));
-      if (legYaw > Math.PI / 2) legYaw -= Math.PI; else if (legYaw < -Math.PI / 2) legYaw += Math.PI;
+      // Near a pure strafe, tiny changes in velocity can flip the chosen
+      // axis by 180 degrees. Keep the planted side until travel is clear.
+      if (Math.abs(vz) < speed * .16 && Math.abs(legYaw) > .5) want = Math.sign(legYaw) * 1.05;
+      legYaw += (clamp(want, -1.05, 1.05) - legYaw) * (1 - Math.exp(-15 * dt));
     } else legYaw += (0 - legYaw) * (1 - Math.exp(-5 * dt));
     const hipYaw = clamp(legYaw, -1.05, 1.05);
     const along = vx * Math.sin(hipYaw) - vz * Math.cos(hipYaw); // speed along the way the legs point (negative = backwards)
     // blend: idle - walk - jog - sprint by speed, and the crouched pair
     const wIdle = clamp(1 - gait / GAIT[1], 0, 1), wWalk = tri(gait, GAIT[0], GAIT[1], GAIT[2]), wJog = tri(gait, GAIT[1], GAIT[2], GAIT[3]), wSprint = clamp((gait - GAIT[2]) / (GAIT[3] - GAIT[2]), 0, 1);
     const sum = wIdle + wWalk + wJog + wSprint || 1, st = (1 - crouchAmt) / sum;
-    const cMove = clamp(gait / 1.0, 0, 1);
+    const cMove = clamp(gait / 1.0, 0, 1) * (1 - slideAmt);
     setW('idle', wIdle * st); setW('walk', wWalk * st); setW('jog', wJog * st); setW('sprint', wSprint * st);
     setW('crouchIdle', crouchAmt * (1 - cMove)); setW('crouchFwd', crouchAmt * cMove); setW('death', 0);
-    // steps per second: from the stride of the clips in use, but never frantic (the feet slide a little instead)
+    // Advance by distance travelled even when the hips are still catching
+    // up with a turn. Freeze the stride while gliding.
+    const travel = Math.min(Math.hypot(dx, dz), speed + 1.5) * (1 - slideAmt);
     const wMove = Math.max(1e-3, wWalk + wJog + wSprint);
     const stride = Math.max(1, (wWalk * STRIDE.walk + wJog * STRIDE.jog + wSprint * STRIDE.sprint) / wMove);
     const natural = Math.max(0.75, (wWalk / 1.33 + wJog / 0.93 + wSprint / 0.67) / wMove);
-    const cadStand = Math.sign(along) * Math.min(Math.abs(along) / stride, natural * 1.25);
-    const cadCrouch = Math.sign(along) * Math.min(Math.abs(along) / STRIDE.crouchFwd, 0.95);
+    const cadStand = Math.sign(along) * Math.min(travel / stride, natural * 1.42);
+    const cadCrouch = Math.sign(along) * Math.min(travel / STRIDE.crouchFwd, 1.38);
     phase += (cadStand * (1 - crouchAmt) + cadCrouch * crouchAmt) * dt;
     for (const key of ['walk', 'jog', 'sprint', 'crouchFwd']) setT(key, phase + PHASE0[key]);
     setT('idle', t / act.idle.getClip().duration); setT('crouchIdle', t / act.crouchIdle.getClip().duration);
     model.rotation.y = Math.PI - hipYaw;
+    model.position.y = -.125 * slideAmt;
     mixer.update(0);
+    if (slideAmt > .005) poseSlide(hipYaw);
     // the chest keeps facing where the operator aims: the twist is shared by the three spine bones
     if (Math.abs(hipYaw) > 0.01) for (const sb of spineBones) turnBone(sb, hipYaw / 3);
 
@@ -787,6 +842,10 @@ function buildRigged(id, accent) {
       ik(tmpSh, tmpHand, A.l1, A.l2, i ? poleRight : poleLeft, tmpEl);
       aimBone(A.up, A.lo, group.localToWorld(tmpEl));
       aimBone(A.lo, A.hand, group.localToWorld(tmpHand));
+      if (A.palm && (i || gun.hands === 2)) {
+        tmpHand.copy(i ? gun.grip : gun.fore).applyMatrix4(gunHolder.matrix);
+        aimBone(A.hand, A.palm, group.localToWorld(tmpHand));
+      }
     }
     if (extra.tails) extra.tails.forEach((m, i) => { m.rotation.x = -0.2 - clamp(speed / 6, 0, 1) * 0.45 + Math.sin(t * 8 + i * 1.7) * 0.15; m.rotation.y = Math.sin(t * 5 + i) * 0.12; });
     if (extra.led) extra.led.scale.setScalar(0.8 + Math.sin(t * 5) * 0.3);
@@ -798,8 +857,8 @@ function buildRigged(id, accent) {
     setFlash(on) { if (on && !flash) hitT = 1; flash = on; kit.uFlash.value = on ? 0.5 : 0; },
     kick() { kick = 1; },
     setWeapon,
-    die() { if (dying) return; dying = true; dieT = 0; group.visible = true; gunHolder.visible = false; },
-    revive() { shadow.material.opacity = 1; dying = false; dieT = 0; group.visible = true; gunHolder.visible = true; firstFrame = true; },
+    die() { if (dying) return; model.position.y = 0; dying = true; dieT = 0; group.visible = true; gunHolder.visible = false; },
+    revive() { slideAmt = vx = vz = gait = legYaw = crouchAmt = sprintAmt = 0; shadow.material.opacity = 1; dying = false; dieT = 0; group.visible = true; gunHolder.visible = true; firstFrame = true; },
     get dying() { return dying; },
   };
 }

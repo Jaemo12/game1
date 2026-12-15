@@ -196,16 +196,7 @@
     .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; box-shadow: 0 0 8px currentColor; background: currentColor; }
 
     /* Menu */
-    #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: flex-start; padding: 16px 0 16px 6vw;
-      background: linear-gradient(90deg, #05060dd9 0%, #05060d70 38%, transparent 65%); z-index: 10; overflow-y: auto; }
-    @media (max-width: 640px) { #menu { justify-content: center; padding-left: 0; } }
-    .panel { width: min(420px, calc(100vw - 32px)); background: #0a0c18a8; border: 1px solid #00e5ff40; border-radius: 16px;
-      padding: 28px; box-shadow: 0 20px 80px #0008, 0 0 60px #00e5ff1a, inset 0 0 30px #ff2bd60d;
-      backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2); }
-    .panel h1 { margin: 0 0 4px; font-size: 40px; letter-spacing: .12em; font-weight: 900;
-      background: linear-gradient(90deg, var(--cyan), var(--pink)); -webkit-background-clip: text; background-clip: text; color: transparent;
-      filter: drop-shadow(0 0 12px #00e5ff66); }
-    .panel p.sub { margin: 0 0 22px; opacity: .6; font-size: 14px; }
+    #menu { position: fixed; inset: 0; z-index: 10; overflow-y: auto; }
     .panel label { display: block; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; opacity: .65; margin: 14px 0 6px; }
     .panel input[type=text] { width: 100%; padding: 11px 12px; border-radius: 8px; border: 1px solid #ffffff22; background: #ffffff0d;
       color: var(--text); font-size: 16px; outline: none; }
@@ -220,8 +211,6 @@
     .maps .mp:hover { transform: translateY(-2px); border-color: #ffffff55; }
     .maps .mp.on { border-color: var(--cyan); box-shadow: 0 0 16px #00e5ff40; }
     .maps .mp:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
-    .maps .sky { height: 46px; position: relative; }
-    .maps .sky::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 14px; background: var(--ground); }
     .maps .mp span { display: block; padding: 5px 6px 6px; font-size: 11px; font-weight: 700; letter-spacing: .05em; white-space: nowrap; }
     #loading { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
       background: #05060de6; font-size: 18px; letter-spacing: .2em; }
@@ -263,9 +252,10 @@
     #errbox button { margin-top: 8px; padding: 6px 10px; font-size: 12px; letter-spacing: .05em; background: #ffffff1a; color: #fff; box-shadow: none; }
     #status { margin-top: 10px; font-size: 13px; color: var(--orange); min-height: 1em; }
   </style>
+  <link rel="stylesheet" href="./lobby.css">
 </head>
 <body>
-  <div id="settings" role="dialog" aria-labelledby="settingsTitle">
+  <div id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="setpanel">
       <h2 id="settingsTitle">SETTINGS</h2>
       <label for="fov">Field of view <span id="fovVal"></span></label>
@@ -306,46 +296,43 @@
   </div>
   <div id="loading">LOADING MAP…</div>
   <div id="errbox" role="alert"><b>Something went wrong</b><span></span><button type="button" onclick="this.parentNode.style.display='none'">Dismiss</button></div>
-  <div id="menu">
-    <div class="panel">
-      <h1>NEON ARENA</h1>
-      <p class="sub" id="menuSub">Practice mode · free-for-all vs bots</p>
+  <div id="pauseGame" hidden role="dialog" aria-labelledby="pauseTitle" aria-modal="true">
+    <div class="pauseCard">
+      <div class="kicker" id="pauseMap"></div>
+      <h2 id="pauseTitle">Match paused</h2>
+      <p id="pauseNote"></p>
+      <button id="resumeGame" type="button">Resume</button>
+      <button id="pauseMenu" type="button" class="ghost wide">Match menu</button>
+    </div>
+  </div>
+  <div id="menu" style="--view:url(./previews/split.webp)">
+    <div class="lobby">
+      <header class="mast">
+        <h1><svg viewBox="0 0 48 40" aria-hidden="true"><path fill="currentColor" d="M0 36 12 4h9l10 18 7-18h10L36 36h-9L17 18l-7 18Z"/></svg>NEON <em>ARENA</em></h1>
+        <nav aria-label="Game menu">
+          <button data-page="match" aria-pressed="true">Play</button>
+          <button data-page="loadout" aria-pressed="false">Loadout</button>
+          <button data-page="options" aria-pressed="false">Settings</button>
+        </nav>
+        <button id="profile" data-page="loadout" aria-label="Customize operator"><img alt=""><span></span></button>
+      </header>
+      <div class="lobbyBody">
+        <section class="mapShowcase" aria-label="Map selection">
+          <div class="kicker" id="mapNumber"></div>
+          <h2 id="mapTitle"></h2>
+          <p id="menuSub"></p>
+          <div class="host-only room-locked"><div id="maps" class="maps"></div></div>
+        </section>
+        <div class="panel">
+          <section id="match" class="menuPage" aria-label="Match setup">
+            <h2>Match setup</h2>
       <label for="name">Your name</label>
       <input id="name" type="text" maxlength="16" placeholder="Player" autocomplete="off" />
-      <label>Play online</label>
-      <div id="online">
-        <div id="onlineIdle">
-          <button type="button" id="createRoom" class="ghost wide">Create room &amp; invite friends</button>
-          <div class="tag">You host: pick mode, map and bots below, then share the link.</div>
-        </div>
-        <div id="onlineRoom" style="display:none">
-          <div id="roomInfo"></div>
-          <div class="row" id="inviteRow">
-            <input id="inviteLink" type="text" readonly aria-label="Invite link" />
-            <button type="button" id="copyLink" class="ghost">Copy link</button>
-          </div>
-          <div id="roomPlayers"></div>
-          <button type="button" id="leaveRoom" class="ghost wide">Leave room</button>
-        </div>
-      </div>
       <div class="host-only">
-        <label>Mode</label>
+        <label>Game mode</label>
         <div id="modes" class="modes"></div>
         <div id="modeDesc" class="tag"></div>
       </div>
-      <div class="host-only room-locked">
-        <label>Map</label>
-        <div id="maps" class="maps"></div>
-      </div>
-      <label>Avatar</label>
-      <div id="avatars" class="avatars"></div>
-      <div id="avatarTag" class="tag"></div>
-      <label>Color</label>
-      <div id="tints" class="swatches"></div>
-      <label>Gun set</label>
-      <div id="gunsets" class="swatches"></div>
-      <label>Gun skin</label>
-      <div id="skins" class="swatches"></div>
       <div class="row host-only">
         <div style="flex:1">
           <label for="bots">Bots <span id="botsVal"></span></label>
@@ -360,6 +347,21 @@
           </select>
         </div>
       </div>
+          </section>
+          <section id="loadout" class="menuPage" aria-label="Loadout" hidden>
+            <h2>Loadout</h2>
+      <label>Avatar</label>
+      <div id="avatars" class="avatars"></div>
+      <div id="avatarTag" class="tag"></div>
+      <label>Color</label>
+      <div id="tints" class="swatches"></div>
+      <label>Gun set</label>
+      <div id="gunsets" class="swatches"></div>
+      <label>Gun skin</label>
+      <div id="skins" class="swatches"></div>
+          </section>
+          <section id="options" class="menuPage" aria-label="Settings" hidden>
+            <h2>Settings</h2>
       <label for="sens">Mouse sensitivity <span id="sensVal"></span></label>
       <input id="sens" type="range" min="0.2" max="3" step="0.05" value="1" />
       <div class="row">
@@ -375,13 +377,33 @@
           </select>
         </div>
       </div>
-      <button id="play" type="button">PLAY</button>
-      <button id="restart" class="ghost" type="button" style="width:100%;margin-top:8px;display:none">Restart match</button>
-      <button id="openSettings" class="ghost wide" type="button" style="margin-top:8px">Settings: FOV, crosshair, keys</button>
-      <div id="status"></div>
+            <button id="openSettings" class="ghost wide" type="button">Field of view, crosshair &amp; keys</button>
       <div class="keys">
         <kbd>W A S D</kbd> move · <kbd>Shift</kbd> sprint · <kbd>C</kbd> crouch (slide while running) · <kbd>Space</kbd> jump · <kbd>Left click</kbd> shoot · <kbd>Right click</kbd> aim/scope ·
-        <kbd>1–6</kbd> / <kbd>Wheel</kbd> switch weapon · <kbd>Q</kbd> last weapon · <kbd>R</kbd> reload · <kbd>E</kbd> plant/defuse · <kbd>B</kbd> buy (Demolition) · <kbd>Tab</kbd> scores · <kbd>Esc</kbd> menu
+        <kbd>1–9</kbd> / <kbd>Wheel</kbd> switch weapon · <kbd>Q</kbd> last weapon · <kbd>R</kbd> reload · <kbd>I</kbd> inspect · <kbd>E</kbd> plant/defuse · <kbd>B</kbd> buy (Demolition) · <kbd>Tab</kbd> scores · <kbd>Esc</kbd> pause
+      </div>
+          </section>
+          <div class="matchActions">
+            <button id="play" type="button" disabled>LOADING…</button>
+            <button id="restart" class="ghost wide" type="button" style="display:none">Restart match</button>
+      <div id="online">
+        <div id="onlineIdle">
+          <button type="button" id="createRoom" class="ghost wide">+  Create private room</button>
+          <div class="tag">Share a link to play with friends.</div>
+        </div>
+        <div id="onlineRoom" style="display:none">
+          <div id="roomInfo"></div>
+          <div class="row" id="inviteRow">
+            <input id="inviteLink" type="text" readonly aria-label="Invite link" />
+            <button type="button" id="copyLink" class="ghost">Copy link</button>
+          </div>
+          <div id="roomPlayers"></div>
+          <button type="button" id="leaveRoom" class="ghost wide">Leave room</button>
+        </div>
+      </div>
+            <div id="status" role="status"></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

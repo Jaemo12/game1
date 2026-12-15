@@ -1,0 +1,114 @@
+/* The lobby uses stills captured in-game. No live scene or backdrop blur. */
+#menu, #pauseGame {
+  --ice: #58f3eb; --quiet: #bdced9; --rule: #ffffff28;
+  font-family: "Segoe UI",system-ui,sans-serif; color:#f6fbff;
+}
+#menu {
+  display:flex; align-items:stretch; padding:0;
+  background:linear-gradient(0deg,#030911fa, #050b18a8 31%,#0a101a12 70%,#050b17be),
+    linear-gradient(98deg,#0814225c,transparent 45%,#040d1ed9 86%), var(--view) center/cover no-repeat #071220;
+}
+#menu [hidden],#pauseGame[hidden] {display:none}
+.lobby {width:min(100%,1580px);padding:0 clamp(22px,5vw,90px); margin:auto; min-height:100%; display:flex; flex-direction:column}
+.mast,.mast h1,.mast nav,#profile,.lobbyBody {display:flex;align-items:center}
+.mast {justify-content:space-between;min-height:clamp(68px,10vh,98px);border-bottom:1px solid var(--rule);gap:12px}
+.mast h1 {font:italic 1000 clamp(20px,2.05vw,32px)/1 "Arial Black",Arial,sans-serif; letter-spacing:-.065em; margin:0;white-space:nowrap}
+.mast h1 em,.mast svg {color:var(--ice)}
+.mast svg {width:1.5em;margin-right:.42em}
+.mast h1 em {margin-left:.17em}
+.mast nav {align-self:stretch;gap:clamp(4px,2vw,30px)}
+.mast button,#menu .md,#menu .mp,#menu .gs,#menu .av,#menu .sw {box-shadow:none;box-sizing:border-box}
+.mast button {background:none; border-radius:0;color:#f2f7ff;padding:0 12px;letter-spacing:.085em;text-transform:uppercase;font-size:13px;height:100%;border-bottom:3px solid transparent}
+.mast nav button[aria-pressed=true] {color:var(--ice);border-color:currentColor;background:linear-gradient(transparent 44%,#52ffed1c)}
+.mast button:hover {color:var(--ice)}
+#profile {gap:10px;padding:0;justify-content:flex-end; min-width:140px}
+#profile img {width:42px;height:42px;object-fit:cover;object-position:top;border:1px solid #8cfff99c;background:#132736;border-radius:50%}
+.lobbyBody {flex:1;gap:clamp(28px,6vw,108px);justify-content:space-between;padding:clamp(20px,4.5vh,64px) 0}
+.mapShowcase {flex:1; min-width:0;align-self:flex-end; padding-bottom:5px}
+.kicker {display:flex;align-items:center;gap:12px;text-transform:uppercase;letter-spacing:.15em;color:var(--ice);font-size:12px;font-weight:800}
+.kicker::before {content:'';height:3px;width:34px;background:currentColor;transform:skew(-25deg)}
+#mapTitle {font:italic 1000 clamp(42px,5.4vw,92px)/.99 "Arial Black",Arial,sans-serif;letter-spacing:-.062em;text-transform:uppercase;margin:14px 0;text-shadow:0 3px 24px #03060f80;text-wrap:balance}
+#menuSub {color:#e1edf6;max-width:48ch;line-height:1.5;margin:0 0 clamp(20px,4vh,48px);font-size:clamp(14px,1.12vw,18px);text-shadow:0 1px 6px #000}
+#menu .maps {grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;max-width:710px}
+#menu .mp {height:clamp(65px,11.8vh,130px);position:relative;isolation:isolate;display:flex;align-items:flex-end;border-radius:7px; border:1px solid #ffffff40;background:#101b27}
+#menu .mp img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+#menu .mp::before {content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(transparent 20%,#020716ef)}
+#menu .mp span {font-size:clamp(12px,1vw,16px);padding:10px 11px;letter-spacing:0;white-space:normal}
+#menu .mp.on {outline:2px solid var(--ice);outline-offset:-2px}
+#menu .mp.on::after {content:'✓';position:absolute;top:6px;right:6px;background:var(--ice);color:#05232b;font-weight:900;font-size:14px;line-height:21px;text-align:center;width:21px;border-radius:50%}
+#menu .mp:hover {border-color:var(--ice);transform:translateY(-2px)}
+#menu .panel,.pauseCard {
+  width:clamp(385px,33vw,480px);background:linear-gradient(125deg,#111f31fa,#080f1afc);
+  border:1px solid #b2d9ff33;border-radius:14px;padding:clamp(20px,2.1vw,34px);
+  box-shadow:0 18px 65px #02061059;backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+#menu .panel h2,.pauseCard h2 {margin:0;font-size:clamp(24px,2vw,32px);letter-spacing:-.035em}
+#menu .panel label {font-size:12px;font-weight:700;letter-spacing:.06em;opacity:1;color:var(--quiet);margin:16px 0 7px}
+#menu .panel label span {color:var(--ice)}
+#menu .panel input[type=text],#menu .panel select,#menu .gs,#menu .md,#menu .av {background:#182638;border:1px solid #364659;color:#fff;border-radius:6px}
+#menu .md {min-height:48px;line-height:1.18;font-size:13px;padding:6px}
+#menu .md.on,#menu .gs.on,#menu .av.on {background:#16393f;color:var(--ice);border-color:var(--ice)}
+#menu .md:hover,#menu .gs:hover,#menu .av:hover {border-color:#a1d3d9}
+#menu .panel .row {gap:16px;align-items:center}
+#menu .panel input[type=range] {margin:0;height:34px;accent-color:var(--ice)}
+#menu .panel input[type=text] {padding:10px 12px}
+#menu .panel select {font-size:14px;padding:9px 6px}
+#menu .tag,#menu .keys,.pauseCard p {font-style:normal;opacity:1;color:var(--quiet);line-height:1.45;font-size:13px}
+#menu .tag {margin-top:9px}
+#menu #onlineIdle .tag {text-align:center;font-size:12px}
+#menu .matchActions {margin-top:20px;border-top:1px solid var(--rule);padding-top:20px}
+#menu #play,#resumeGame {width:100%;background:var(--ice);border-radius:6px;font-size:16px;font-weight:900;letter-spacing:.08em;color:#041419;box-shadow:none;margin:0;padding:15px 12px;text-transform:uppercase}
+#menu #play::after,#resumeGame::after {content:'➜';margin-left:12px}
+#menu #play:hover,#resumeGame:hover {background:#a0fff9}
+#menu .ghost,#pauseGame .ghost {border-radius:6px;border:1px solid var(--rule);background:#ffffff06;margin-top:10px;padding:11px 9px;letter-spacing:.01em;font-size:14px}
+#menu .ghost:hover,#pauseGame .ghost:hover {background:#ffffff18}
+#menu #status:empty {display:none}
+#menu :is(button,input,select):focus-visible,#pauseGame button:focus-visible {outline:3px solid white;outline-offset:3px}
+#menu .avatars img {height:clamp(54px,9vh,94px);object-fit:contain}
+#menu .sw {width:31px;height:31px}
+#menu .sw.on {outline:2px solid white;outline-offset:2px}
+#menu .gs {padding:7px;font-size:12px;text-transform:none;letter-spacing:.01em}
+#pauseGame {position:fixed;inset:0;z-index:25;background:#040b17b8;display:grid;place-items:center;padding:16px}
+.pauseCard {width:min(385px,100%)}
+.pauseCard h2 {margin:15px 0 6px}
+.pauseCard p {font-size:15px;margin:0 0 24px}
+@media(max-height:740px) {
+  #menu .panel {padding:17px 20px}
+  #menu .panel label {margin-top:10px}
+  #menu .matchActions {margin-top:12px;padding-top:12px}
+  .lobbyBody {padding:15px 0}
+  .mast {min-height:58px}
+}
+@media(max-width:950px) {
+  .lobby {padding:0 20px}
+  .lobbyBody {gap:20px}
+  #menu .maps {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #profile {min-width:0}
+  #profile span {display:none}
+}
+@media(max-width:760px) {
+  .lobby {padding:0 16px;max-width:590px}
+  .mast {flex-wrap:wrap;padding-top:12px;gap:4px}
+  .mast nav {order:3;width:100%;height:44px;justify-content:space-between}
+  .mast nav button {padding:0 6px;font-size:12px}
+  .lobbyBody {flex-direction:column;justify-content:flex-start;gap:12px}
+  .mapShowcase,#menu .panel {width:100%}
+  .lobby:has(.menuPage:not(#match):not([hidden])) .mapShowcase {display:none}
+  #menu .maps {grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  #menu .mp {height:68px}
+  #menu .mp span {padding:5px;font-size:11px}
+  #menuSub {margin-bottom:12px}
+  #mapTitle {font-size:36px;margin:9px 0}
+  #menu .panel {padding:16px}
+  #menu .md {font-size:12px;padding:3px}
+}
+@media(prefers-reduced-motion:reduce) {
+  #menu * {transition:none!important}
+  #menu button:hover {transform:none!important}
+}
+
+/* Keep the first and last binding reachable on short screens. */
+#settings .setpanel {max-height:calc(100dvh - 32px);overflow-y:auto}
+#settings button:focus-visible {outline:2px solid white;outline-offset:2px}
+#menu .lobby,#menu .lobbyBody,#menu .panel,#menu .row > * {min-width:0}
+#menu button:disabled {cursor:wait;opacity:.7}

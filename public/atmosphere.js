@@ -458,21 +458,18 @@ export function floorTextures(maxAniso) {
 }
 
 // ------------------------------------------------------------------ final grade
-// Runs after tone mapping: chromatic aberration at the edges, shadow tint, saturation,
-// vignette and film grain.
+// Runs after tone mapping: preserve peripheral detail and lift the darkest tones.
 export function makeGradePass() {
   return new ShaderPass({
-    uniforms: { tDiffuse: { value: null }, uTime, uRes: { value: new THREE.Vector2(1, 1) }, uFxaa: { value: 0 } },
+    uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uFxaa: { value: 0 } },
     vertexShader: /* glsl */`
       varying vec2 vUv;
       void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */`
       uniform sampler2D tDiffuse;
-      uniform float uTime;
       uniform vec2 uRes;
       uniform float uFxaa;
       varying vec2 vUv;
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
       const vec3 LUMA = vec3(0.299, 0.587, 0.114);
       // FXAA (the classic "lite" version): finds edges by brightness and blends along them. Cheap anti-aliasing.
       vec3 fxaa(vec2 uv) {
@@ -496,16 +493,11 @@ export function makeGradePass() {
       }
       void main() {
         vec2 c = vUv - 0.5;
-        float r2 = dot(c, c);
-        vec2 off = c * r2 * 0.005;
-        vec3 col = uFxaa > 0.5 ? fxaa(vUv)
-          : vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
-        col = mix(col, col * col * (3.0 - 2.0 * clamp(col, 0.0, 1.0)), 0.12);    // gentle filmic contrast
-        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        col += vec3(0.008, 0.006, 0.016) * (1.0 - smoothstep(0.0, 0.35, l));   // violet shadows
-        col = mix(vec3(l), col, 1.05);                                         // a touch more saturation
-        col *= 1.0 - smoothstep(0.3, 1.0, length(c) * 1.3) * 0.35;           // vignette
-        col += (hash(vUv * uRes + fract(uTime * 7.3) * 100.0) - 0.5) * 0.018;  // grain
+        vec3 col = uFxaa > 0.5 ? fxaa(vUv) : texture2D(tDiffuse, vUv).rgb;
+        float l = dot(col, LUMA);
+        col = mix(vec3(l), col, 1.035);
+        col += vec3(0.018, 0.021, 0.026) * (1.0 - smoothstep(0.0, 0.32, l));
+        col *= 1.0 - 0.075 * smoothstep(0.36, 0.72, length(c));
         gl_FragColor = vec4(col, 1.0);
       }`,
   });

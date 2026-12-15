@@ -78,11 +78,64 @@ function photo(name) {
   }
   return photoCache.get(name);
 }
-// A material from a photo texture, repeated every `tile` metres over a w x h surface (uvs in metres / 3).
-function photoMat(name, tint, rx, ry, extra = {}) {
-  const p = photo(name);
-  const rep = (t) => { const c = t.clone(); c.repeat.set(rx, ry); c.needsUpdate = true; return c; };
-  return new THREE.MeshStandardMaterial({ map: p.map ? rep(p.map) : null, normalMap: rep(p.normalMap), roughnessMap: rep(p.roughnessMap), color: tint, roughness: 1, normalScale: new THREE.Vector2(0.6, 0.6), ...extra });
+// Share the loaded images. Repetition belongs to the mesh, so rooms never
+// need to clone a texture before its asynchronous image load completes.
+function photoMat(name, tint, extra) {
+  return new THREE.MeshStandardMaterial({ ...photo(name), color: tint, roughness: 1, normalScale: new THREE.Vector2(0.6, 0.6), ...extra });
+}
+
+function repeatUV(geometry, rx, ry) {
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * rx, uv.getY(i) * ry);
+}
+
+// A whole wall bay is one tile. Keep the trim at the same height across
+// adjacent faces, even when a room has several separate door openings.
+function wallFinish(theme) {
+  const styles = {
+    server: ['#414d60','#212b38','#4bc7de'], factory: ['#686d71','#30373d','#ec9d43'],
+    storage: ['#928b77','#565245','#e5bc5b'], lab: ['#e0ebed','#9db5c1','#258d9d'],
+    arcade: ['#392c52','#17162e','#ca699f'], market: ['#e5c492','#396968','#e9ad56'],
+    classroom: ['#dce0c8','#437374','#e1ad70'], conference: ['#bdb5aa','#5c443d','#c69463'],
+    library: ['#cfb693','#6e4430','#c3976a'], office: ['#d2cbbf','#646e72','#cc835f'],
+  };
+  if (!styles[theme]) return null;
+  const [upper,lower,accent] = styles[theme];
+  return canvasTex('face-' + theme, 512, g => {
+    const rect = (x,y,w,h,c) => {g.fillStyle=c; g.fillRect(x,y,w,h);};
+    rect(0,0,512,512,upper);
+    rect(0,363,512,149,lower);
+    const timber = ['library','conference','classroom'].includes(theme);
+    const industrial = ['server','factory','storage'].includes(theme);
+    if (timber) {
+      for (let x=0;x<512;x+=16) {
+        rect(x,363,3,149,'#12070266'); rect(x+3,363,1,149,'#fce5c578');
+      }
+    } else {
+      const size = industrial ? 256 : 128;
+      for (let x=0;x<512;x+=size) {
+        rect(x,0,3,512,'#0c1c245c'); rect(x+3,0,2,512,'#ffffff30');
+        for (let y=0;y<512;y+=size/2) {
+          rect(x,y,size,2,'#0c1c2433');
+          if (industrial) for (const i of [12,size-12]) rect(x+i,y+9,4,3,'#121d23aa');
+        }
+      }
+    }
+    rect(0,345,512,12,accent); rect(0,359,512,5,'#171b2866');
+    rect(0,12,512,5,lower); rect(0,25,512,2,accent);
+    if (industrial) {
+      rect(0,96,512,18,lower); rect(0,110,512,4,'#13151b66');
+      for(let i=0;i<14;i++) rect(24+i*7,388,4,25,'#10161c84');
+    }
+    if (theme === 'arcade' || theme === 'market') {
+      for(let i=0;i<512;i+=64) {
+        g.save(); g.translate(i+32,307); g.rotate(Math.PI/4);
+        rect(-18,-18,36,36,accent); rect(-12,-12,24,24,upper); g.restore();
+      }
+    }
+    // Separate noise sequence keeps furniture placement independent of material choice.
+    for(let i=0;i<18000;i++) rect(Math.random()*512,Math.random()*512,2,1,i%2?'#fff1':'#0001');
+  });
 }
 
 // ------------------------------------------------------------------ furniture
@@ -175,10 +228,28 @@ const FURNITURE = {
     return [2.0, 1.4, 1.8];
   },
   arcade(g) {
-    box(g, 0.8, 1.9, 0.8, 0, 0, 0, mat(0x1a1428));
-    box(g, 0.66, 0.55, 0.02, 0, 1.1, 0.41, mat(0xffffff, { map: screenTex('#ff4fd8'), glow: 1.3 }));
-    box(g, 0.82, 0.12, 0.82, 0, 1.78, 0, mat(0xff2bd6, { glow: 0 }));
-    return [0.8, 0.8, 1.9];
+    const screen = canvasTex('sky-rally',256,g => {
+      const sky = g.createLinearGradient(0,0,0,256);
+      sky.addColorStop(0,'#211041'); sky.addColorStop(.54,'#e6459a'); sky.addColorStop(.55,'#21133c');
+      g.fillStyle=sky; g.fillRect(0,0,256,256);
+      g.fillStyle='#ffbd5a'; g.beginPath(); g.arc(128,125,47,0,Math.PI*2); g.fill();
+      for (let j=0;j<5;j++) {g.fillStyle='#f35f87';g.fillRect(72,102+j*9,112,2+j);}
+      g.fillStyle='#13203c';g.fillRect(0,140,256,116);
+      g.strokeStyle='#27ddee'; g.lineWidth=2;
+      for (let i=-8;i<=8;i++) {
+        g.beginPath();g.moveTo(128+i*6,140);g.lineTo(128+i*54,256);g.stroke();
+      }
+      for(let i=0;i<7;i++){g.beginPath();g.moveTo(0,142+i*i*3);g.lineTo(256,142+i*i*3);g.stroke();}
+      g.font='italic 900 35px Arial';g.fillStyle='white';g.fillText('SKY RALLY',30,50);
+    });
+    for (const x of [-.47,.47]) {
+      box(g,.88,1.96,.73,x,0,-.08,mat(0x181828));
+      box(g,.73,.61,.02,x,1.1,.295,mat(0xffffff,{map:screen,glow:1.2}));
+      box(g,.91,.13,.82,x,1.84,-.05,mat(x<0?0xe941b3:0x24baca));
+      box(g,.86,.11,.31,x,.93,.34,mat(0x383451));
+      box(g,.075,.09,.075,x-.18,1.04,.40,mat(0xec3556));
+    }
+    return [1.85,1,1.97];
   },
   pallet(g) {
     box(g, 1.2, 0.14, 1.0, 0, 0, 0, mat(0xa0825a, { rough: 0.95 }));
@@ -228,7 +299,7 @@ export const THEMES = {
 
 // ------------------------------------------------------------------ build
 // rooms: [{ x0, z0, x1, z1, theme }] in cells; grid: rows of '#', '.', 'w'; blocked: Set of 'x,z' cells to keep clear.
-export function decorateRooms({ scene, rooms, grid, cell, half, height, blocked, addCollider }) {
+export function decorateRooms({ scene, shadeSurface, swapFor, rooms, grid, cell, half, height, blocked, addCollider }) {
   const N = grid.length;
   const at = (x, z) => (x < 0 || z < 0 || x >= N || z >= N ? '#' : grid[z][x]);
   const cx = (x) => -half + (x + 0.5) * cell;
@@ -240,15 +311,17 @@ export function decorateRooms({ scene, rooms, grid, cell, half, height, blocked,
     const w = (r.x1 - r.x0 + 1) * cell, d = (r.z1 - r.z0 + 1) * cell;
     const mx = cx(r.x0) - cell / 2 + w / 2, mz = cx(r.z0) - cell / 2 + d / 2;
     // floor
-    let fmat;
-    if (T.floor[0] === 'photo') fmat = photoMat(T.floor[1], T.floor[2] ?? 0xffffff, w / T.floor[3], d / T.floor[3], { polygonOffset: true, polygonOffsetFactor: -1 });
+    let fmat, tile = T.floor[3];
+    if (T.floor[0] === 'photo') fmat = photoMat(T.floor[1], T.floor[2] ?? 0xffffff, { polygonOffset: true, polygonOffsetFactor: -1 });
     else {
       const f = FLOORS[T.floor[0]](T.floor[1], T.floor[2]);
-      const fmap = f.map.clone(); fmap.needsUpdate = true; fmap.repeat.set(w / f.tile, d / f.tile);
-      fmat = new THREE.MeshStandardMaterial({ map: fmap, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1 });
+      tile = f.tile;
+      fmat = new THREE.MeshStandardMaterial({ map: f.map, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1 });
     }
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), fmat);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d, Math.ceil(w / 0.85), Math.ceil(d / 0.85)), fmat);
     floor.rotation.x = -Math.PI / 2; floor.position.set(mx, 0.006, mz); floor.receiveShadow = true;
+    repeatUV(floor.geometry, w / tile, d / tile);
+    shadeSurface(floor);
     scene.add(floor); added.push(floor);
     // wall paint + skirting: one merged mesh of quads on every wall face around the room
     const pos = [], uv = [], skirt = [];
@@ -270,10 +343,16 @@ export function decorateRooms({ scene, rooms, grid, cell, half, height, blocked,
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       geo.computeVertexNormals();
-      const wall = new THREE.Mesh(geo, T.wallTex === 'wallpaper'
-        ? photoMat('wallpaper', T.wall, 1.5, 1.5, { side: THREE.DoubleSide })
-        : photoMat('plaster', T.wall, 1.2, 1.2, { side: THREE.DoubleSide, map: plaster() }));
-      if (T.wallTex !== 'wallpaper') { wall.material.map = plaster(); wall.material.needsUpdate = true; }
+      const finish = wallFinish(r.theme);
+      const wall = new THREE.Mesh(geo, finish
+        ? new THREE.MeshStandardMaterial({ map: finish, side: THREE.DoubleSide, roughness: .72 })
+        : T.wallTex === 'wallpaper'
+        ? photoMat('wallpaper', T.wall, { side: THREE.DoubleSide })
+        : photoMat('plaster', T.wall, { side: THREE.DoubleSide, map: plaster() }));
+      const repeat = T.wallTex === 'wallpaper' ? 1.5 : 1.2;
+      if (finish) repeatUV(geo, 3 / cell, 3 / (h1 - h0));
+      else repeatUV(geo, repeat, repeat);
+      shadeSurface(wall);
       wall.receiveShadow = true;
       scene.add(wall); added.push(wall);
       const sg = new THREE.BufferGeometry();
@@ -295,9 +374,16 @@ export function decorateRooms({ scene, rooms, grid, cell, half, height, blocked,
     let k = 0, decorK = 0;
     const spots = [];
     for (let z = r.z0; z <= r.z1; z++) for (let x = r.x0; x <= r.x1; x++) {
-      if (at(x, z) !== '.' || blocked.has(x + ',' + z) || nearOpening(x, z)) continue;
+      // Compact rooms have no long walls. Allow the bay next to a doorway
+      // when a full 3 m cell separates the furniture from the passage.
+      const compact = Math.min(w, d) <= 9;
+      if (at(x, z) !== '.' || blocked.has(x + ',' + z) || (!compact && nearOpening(x, z))) continue;
+      if (compact && [[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dz]) => {
+        const nx = x + dx, nz = z + dz;
+        return (nx < r.x0 || nx > r.x1 || nz < r.z0 || nz > r.z1) && at(nx,nz) !== '#';
+      })) continue;
       const walls = [[0, -1, 0], [0, 1, Math.PI], [-1, 0, Math.PI / 2], [1, 0, -Math.PI / 2]].filter(([dx, dz]) => at(x + dx, z + dz) === '#');
-      if (walls.length === 1) spots.push([x, z, walls[0]]);
+      if (walls.length === 1 || (compact && walls.length === 2)) spots.push([x, z, walls[0]]);
     }
     spots.sort((a, b) => ((a[0] * 7 + a[1] * 13 + ri) % 5) - ((b[0] * 7 + b[1] * 13 + ri) % 5));
     const maxPieces = Math.min(T.along.length, Math.max(2, Math.round((w * d) / 40)));
@@ -310,12 +396,13 @@ export function decorateRooms({ scene, rooms, grid, cell, half, height, blocked,
       // stand against the wall: back edge touching it
       const px = cx(x) + dx * (cell / 2 - fd / 2 - 0.05), pz = cx(z) + dz * (cell / 2 - fd / 2 - 0.05);
       gp.position.set(px, 0, pz); gp.rotation.y = rot;
+      if (kind === 'stall') swapFor(gp, `props/market_stall_${k === 0 ? 'red' : 'green'}.glb`, 2.33, 2.31, .99);
       scene.add(gp); added.push(gp);
       const side = Math.abs(Math.sin(rot)) > 0.5;
       addCollider(px, pz, side ? fd : fw, side ? fw : fd, fh);
       used.push([x, z]); k++;
       // and something on the wall above / beside it sometimes
-      if (T.decor.length && decorK < 2 && kind !== 'shelf' && kind !== 'bookshelf' && kind !== 'rack' && (x + z) % 2 === 0) {
+      if (kind !== 'stall' && kind !== 'arcade' && T.decor.length && decorK < 2 && kind !== 'shelf' && kind !== 'bookshelf' && kind !== 'rack' && (x + z) % 2 === 0) {
         const dg = new THREE.Group();
         WALL_DECOR[T.decor[decorK % T.decor.length]](dg);
         dg.position.set(cx(x) + dx * (cell / 2 - 0.04), 0.4, cx(z) + dz * (cell / 2 - 0.04)); dg.rotation.y = rot;

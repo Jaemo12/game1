@@ -1,6 +1,6 @@
 // Shared between the browser and the server.
 //
-// MAPS: four hand-designed maps. Their floor plans live in layouts.js (rooms, doors, cover, spawns, sites); this
+// MAPS: six hand-designed maps. Their floor plans live in layouts.js (rooms, doors, cover, spawns, sites); this
 // file gives each one its look (wall material and colour, sky, light, fog) and turns the plan into boxes.
 // Each box: x/z = center, y = bottom, w/h/d = size,
 //   t = material: concrete | barrier | crate | container | steel | brick | sand | corrugated | plaster | panel | locker
@@ -75,12 +75,36 @@ const DEFS = [
       skyline: { color: 0x1c1e26, windows: 0, beacons: false },
     },
   },
+  {
+    id: 'forest', name: 'Pinewatch', tag: 'A wooded ridge. Take the lodge shortcut or climb the lookout over the fork.',
+    look: { wall:'timber', color:0xffffff, height:4.8 },
+    env: {
+      landscape: 'forest', openSky:true, wall:'timber', floor:'moss', crates:['crate_tarp'], barrier:'sandbag_wall',
+      sky: {top:[.1,.26,.37],mid:[.43,.63,.68],hor:[.85,.87,.7],horSun:[1.3,1.03,.62],
+        sunDir:[-.55,.35,.36],sunGlow:[1.6,1.25,.6],cloudDark:[.37,.49,.52],cloudLit:[1,.98,.8],below:[.17,.29,.26],clouds:.5},
+      fog:{color:[.47,.62,.56],density:.0105}, exposure:1.06, bloom:.16,
+      hemi:{sky:0xd7f2ff,ground:0x878864,intensity:1.33}, sun:{color:0xffdf9c,intensity:2.35,pos:[-46,42,33]},
+      sound:{floor:'sand'},
+    },
+  },
+  {
+    id:'coast', name:'Porto Azul', tag:'A bright seaside village. Cross the market, cut through customs or follow the waterfront.',
+    look:{wall:'limewash', color:0xfff6e8, height:5.1},
+    env:{
+      landscape:'coast', openSky:true, wall:'limewash', floor:'pavers',
+      sky:{top:[.025,.22,.6],mid:[.18,.58,.91],hor:[.75,.92,.98],horSun:[1.1,1.07,.9],
+        sunDir:[.6,.55,-.31],sunGlow:[1.4,1.18,.86],cloudDark:[.65,.78,.87],cloudLit:[1,1,.98],below:[.06,.41,.57],clouds:.2},
+      fog:{color:[.6,.79,.89],density:.005}, exposure:1, bloom:.13,
+      hemi:{sky:0xd1ebff,ground:0xb29a7c,intensity:1.22},sun:{color:0xffebc8,intensity:2.15,pos:[44,58,-28]},
+      sound:{floor:'hard'},
+    },
+  },
 ];
 
 export const MAPS = DEFS.map(({ id, name, tag, look, env }) => {
   const L = buildLayout(LAYOUTS[id], { ...look, roofs: !!env.openSky });
   return {
-    id, name, tag, size: 80, wallHeight: look.height,
+    id, name, tag, size: L.size, wallHeight: look.height,
     boxes: L.boxes, props: L.props, spawns: L.spawns, teamSpawns: L.teamSpawns, sites: L.sites, callouts: L.callouts, pickups: L.pickups,
     grid: L.grid, interiors: L.interiors, reserved: L.reserved,
     env: { wallSigns: [], ...env, lamps: L.lamps, signs: L.signs },

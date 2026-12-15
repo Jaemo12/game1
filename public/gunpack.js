@@ -1,5 +1,6 @@
-// First-person gun models. Three sets, picked in the menu ("Gun set"):
-//   tactical (default) realistic guns made in Blender (the weapon pack in BlenderEnviornments/WeaponPack, re-exported
+// First-person gun models. Four sets, picked in the menu ("Gun set"):
+//   forge (default) original procedural meshes in forge.js.
+//   tactical realistic guns made in Blender (the weapon pack in BlenderEnviornments/WeaponPack, re-exported
 //            small by tools/blender/shrink_weapons.py into models/guns3): VX4 carbine, KR47 rifle, MX9 SMG, LR7
 //            sniper, P9 pistol and a combat knife, each rigged with fire / reload / inspect animations. Guns the
 //            pack has no model for (shotgun, hand cannon) use the classic ones.
@@ -9,6 +10,7 @@
 //            frame and glowing strips.
 // Each model is scaled and placed to match the procedural gun it replaces, and reports where its sights are (for
 // aiming down sights) and where the muzzle is. Gun skins recolour both sets.
+import { buildForge } from './forge.js';
 import * as THREE from 'three';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -16,7 +18,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
 const draco = new DRACOLoader().setDecoderPath(import.meta.resolve ? import.meta.resolve('three/addons/libs/draco/gltf/') : '/three/examples/jsm/libs/draco/gltf/');
 
-export const GUN_STYLES = [{ id: 'tactical', name: 'Tactical' }, { id: 'classic', name: 'Classic' }, { id: 'future', name: 'Futuristic' }];
+export const GUN_STYLES = [{ id: 'forge', name: 'Forge' }, { id: 'tactical', name: 'Tactical' }, { id: 'classic', name: 'Classic' }, { id: 'future', name: 'Futuristic' }];
 
 // optic: a red-dot ring on top (classic) / an on-screen dot while aiming. flip: the model faces backwards in its pack.
 // wood: the dark furniture of this gun is wood.
@@ -41,6 +43,36 @@ const CLASSIC_MATS = {
 const PANEL = 0x8a919d;
 const frameMat = new THREE.MeshStandardMaterial({ color: 0x1b1d23, roughness: 0.5, metalness: 0.55 });
 const vmPanel = new THREE.MeshStandardMaterial({ color: PANEL, roughness: 0.42, metalness: 0.5 });
+// Recolour the midtones in the baked models while retaining edge wear and dark seams.
+const finishTint = { value: new THREE.Color(1,1,1) };
+function dressModel(m) {
+  if (!m.isMesh) return;
+  m.frustumCulled = false;
+  m.castShadow = false;
+  const mat = m.material;
+  for (const t of [mat.map, mat.normalMap, mat.roughnessMap]) if (t) t.anisotropy = 4;
+  if (!mat.map) return;
+  if (mat.normalMap) mat.normalScale.setScalar(1.16);
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.finishTint = finishTint;
+    shader.fragmentShader = 'uniform vec3 finishTint;\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      float level = dot(diffuseColor.rgb, vec3(.21,.72,.07));
+      float mask = smoothstep(.025,.17,level) * (1.0 - smoothstep(.58,.93,level));
+      // A fine satin grain follows the baked UVs through animation. Fade
+      // subpixel detail to avoid sparkling when the model moves.
+      vec2 grainUV = vMapUv * vec2(1750., 3400.);
+      float fade = 1. - smoothstep(.7, 2.6, length(fwidth(grainUV)));
+      vec3 cell = fract(floor(grainUV).xyx * vec3(.1031,.11369,.13787));
+      cell += dot(cell, cell.yzx + 19.19);
+      float grain = (fract((cell.x + cell.y) * cell.z) - .5) * fade;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(level), .16) * (.89 + .14 * grain);
+      diffuseColor.rgb *= mix(vec3(1.0), finishTint, mask);
+    `).replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + .11 * grain + mix(.065, -.09, metalnessFactor), .24, .96);
+    `);
+  };
+  mat.customProgramCacheKey = () => 'arena-satin-v2';
+}
 const vmGlow = {}; // id -> { m, c }: the futuristic set's light strips
 const glowMat = (c, k = 1.5) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) });
 
@@ -96,6 +128,45 @@ function ownBox(old) {
   return b;
 }
 
+// The Blender library includes a detached display accessory. Exclude its
+// faces from the first-person mesh without changing the original GLB.
+function prepareRig(obj, group) {
+  obj.traverse(mesh => {
+    if (!mesh.isSkinnedMesh) return;
+    const geo = mesh.geometry, indices = geo.index;
+    const joint = geo.attributes.skinIndex, weight = geo.attributes.skinWeight;
+    const bones = mesh.skeleton.bones;
+    const sheath = bones.findIndex(b => b.name === 'sheath');
+    const magazine = bones.findIndex(b => b.name === 'magazine');
+    const bounds = new THREE.Box3(), point = new THREE.Vector3();
+    const hidden = new Set();
+    for (let i = 0; i < joint.count; i++) {
+      for (let k = 0; k < 4; k++) {
+        if (weight.getComponent(i, k) < .5) continue;
+        const index = joint.getComponent(i, k);
+        if (index === sheath) hidden.add(i);
+        if (index === magazine) bounds.expandByPoint(point.fromBufferAttribute(geo.attributes.position, i));
+      }
+    }
+    if (hidden.size) {
+      const keep = [];
+      for (let i = 0; i < (indices?.count ?? joint.count); i += 3) {
+        const face = [0,1,2].map(j => indices ? indices.getX(i+j) : i+j);
+        if (!face.some(v => hidden.has(v))) keep.push(...face);
+      }
+      geo.setIndex(keep);
+    }
+    if (!bounds.isEmpty()) {
+      // Capture a point on the moving mesh in the bone's bind coordinates.
+      const anchor = new THREE.Object3D();
+      bounds.getCenter(anchor.position);
+      anchor.position.applyMatrix4(mesh.bindMatrix).applyMatrix4(mesh.skeleton.boneInverses[magazine]);
+      bones[magazine].add(anchor);
+      group.userData.reloadAnchor = anchor;
+    }
+  });
+}
+
 // old: the procedural gun being replaced. ctx: { colors, mats: { metal, dark, steel, poly, wood, glass }, accent(color) }.
 async function loadOne(style, id, old, ctx) {
   const def = PACKS[style][id];
@@ -124,7 +195,21 @@ async function loadOne(style, id, old, ctx) {
       m.material = Array.isArray(m.material) ? names.map(pick) : pick(names[0]);
     });
   } else if (style === 'tactical') { // keep its own textures; play its animations
-    obj.traverse((m) => { if (m.isMesh) { m.frustumCulled = false; m.castShadow = false; } });
+    obj.traverse(dressModel);
+    prepareRig(obj, group);
+    if (id === 'knife') {
+      // The source draw ends away from the idle pose. Remove only its net
+      // translation so the next loop begins at the same position.
+      const draw = file.animations.find(c => c.name.endsWith('_Draw'));
+      const track = draw?.tracks.find(t => t.name === 'knife.position');
+      if (track) {
+        const v = track.values, n = track.times.length;
+        for (let axis = 0; axis < 3; axis++) {
+          const drift = v[3*(n-1)+axis] - v[axis];
+          for (let i = 1; i < n; i++) v[3*i+axis] -= drift * track.times[i] / draw.duration;
+        }
+      }
+    }
     const mixer = new THREE.AnimationMixer(obj), actions = {};
     for (const clip of file.animations) actions[clip.name.split('_').slice(1).join('_').toLowerCase()] = mixer.clipAction(clip);
     group.userData.anim = { mixer, actions };
@@ -175,15 +260,27 @@ async function loadOne(style, id, old, ctx) {
   return { group, sightY, optic: !!def.optic };
 }
 
+// Both sets share one rig. Adding its scene to a second holder would
+// detach it from the first one when the player switches back.
+let knife;
+const sharedKnife = (models, ctx) => knife ??= loadOne('tactical', 'knife', models.knife, ctx);
 const packs = {};
 // Returns { id: { group, sightY, optic } } for one set. Loaded once; asking again gives the same objects.
 export function loadGunPack(style, models, ctx) {
+  if (style === 'forge') {
+    return (packs.forge ??= (async () => {
+      const out = buildForge(ctx, boxProject);
+      try { out.knife = await sharedKnife(models, ctx); }
+      catch (err) { console.warn('Forge knife fallback', err); }
+      return out;
+    })());
+  }
   if (!PACKS[style]) style = 'tactical';
   return (packs[style] ??= (async () => {
     const out = style === 'tactical' ? { ...(await loadGunPack('classic', models, ctx)) } : {}; // classic fills the gaps
     await Promise.all(Object.keys(PACKS[style]).map(async (id) => {
       if (!models[id]) return;
-      try { out[id] = await loadOne(style, id, models[id], ctx); } catch (err) { console.warn('gun pack: could not load', style, id, err); }
+      try { out[id] = id === 'knife' ? await sharedKnife(models, ctx) : await loadOne(style, id, models[id], ctx); } catch (err) { console.warn('gun pack: could not load', style, id, err); }
     }));
     return out;
   })());
@@ -193,4 +290,6 @@ export function loadGunPack(style, models, ctx) {
 export function tintGunPack(c, panel) {
   for (const g of Object.values(vmGlow)) g.m.color.set(c ?? g.c).multiplyScalar(1.5);
   vmPanel.color.set(panel ?? PANEL);
+  finishTint.value.set(panel ?? 0xffffff);
+  if (panel) finishTint.value.multiplyScalar(1.5).addScalar(.15);
 }

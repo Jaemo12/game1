@@ -1,3 +1,4 @@
+import { photonBow } from './photon.js';
 // Neon Arena: single-player (you vs. bots). Multiplayer comes later.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -15,7 +16,11 @@ import { buildNav, findPath } from './nav.js';
 import { analyzeSites, spotsAround, nearestFree } from './tactics.js';
 import { createAudio } from './audio.js';
 import { loadGunPack, tintGunPack, GUN_STYLES } from './gunpack.js';
-import { decorateRooms } from './interiors.js';
+import { makeHands } from './hands.js';
+import { outdoorTexture } from './landscape.js';
+import { dressArchitecture } from './architecture.js';
+import { makeSurfaceLight } from './surface-light.js';
+import { decorateRooms, THEMES } from './interiors.js';
 import { net, connect, send as netSend, waitFor, leave as netLeave } from './net.js';
 import {
   setMaxAnisotropy, concrete, asphalt, dockFloor, brick, waves, container, crate, steelPlates, hazard,
@@ -38,15 +43,19 @@ try { Object.assign(settings, JSON.parse(localStorage.getItem('neon-arena') || '
 // Rebindable keys (Settings > Keys). Values are KeyboardEvent.code names.
 const DEFAULT_BINDS = {
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft',
-  crouch: 'KeyC', reload: 'KeyR', use: 'KeyE', buy: 'KeyB', lastWeapon: 'KeyQ', scores: 'Tab',
+  crouch: 'KeyC', reload: 'KeyR', inspect: 'KeyI', use: 'KeyE', buy: 'KeyB', lastWeapon: 'KeyQ', scores: 'Tab',
   flash: 'KeyF', smoke: 'KeyG', frag: 'KeyV', ping: 'KeyX', chat: 'KeyT',
 };
 settings.binds = { ...DEFAULT_BINDS, ...(settings.binds || {}) };
 settings.fov ??= 78;
 settings.tint ??= '';       // '' = the avatar's own color, else '#rrggbb'
 settings.skin ??= 'default'; // gun skin
-if (settings.gunStyleV !== 2) { settings.gunStyle = 'tactical'; settings.gunStyleV = 2; try { localStorage.setItem('neon-arena', JSON.stringify(settings)); } catch {} } // the Blender guns are the new default
-settings.gunStyle ??= 'tactical'; // gun set: tactical | classic | future
+if (settings.gunStyleV !== 3) {
+  if (!settings.gunStyle || settings.gunStyle === 'tactical') settings.gunStyle = 'forge';
+  settings.gunStyleV = 3;
+  try { localStorage.setItem('neon-arena', JSON.stringify(settings)); } catch {}
+}
+settings.gunStyle ??= 'forge';
 settings.xhStyle ??= 'crossdot';
 settings.xhColor ??= '#ffffff';
 // Graphics now default to Low (smoother). Reset older saves that stored High by default.
@@ -71,11 +80,17 @@ const DIFF = {
 // ---------------------------------------------------------------- renderer
 // "High" graphics: 4x anti-aliasing, puddle reflections, more rain. "Low" is for weaker laptops.
 const HIGH = settings.quality !== 'low';
-const DPR = Math.min(devicePixelRatio, HIGH ? 1.5 : 1);
+// Keep HDR multisampling within a pixel budget on large and high-density displays.
+function pixelRatio() {
+  const budget = HIGH ? 2800000 : 1250000;
+  return Math.min(devicePixelRatio, HIGH ? 1.5 : 1, Math.sqrt(budget / Math.max(1, innerWidth * innerHeight)));
+}
+let DPR = pixelRatio();
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(DPR);
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = HIGH;
 renderer.shadowMap.type = HIGH ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = ENV.exposure;
@@ -85,8 +100,16 @@ const scene = new THREE.Scene();
 const FOG_COLOR = new THREE.Color().setRGB(...ENV.fog.color);
 scene.background = FOG_COLOR.clone();
 scene.fog = new THREE.FogExp2(FOG_COLOR, ENV.fog.density);
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+function studioLighting() {
+  const generator = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const target = generator.fromScene(room, .04);
+  room.dispose();
+  generator.dispose();
+  return target;
+}
+let lighting = studioLighting();
+scene.environment = lighting.texture;
 scene.environmentIntensity = 0.35;
 // Maps are roofed (indoor): no sky, rain or skyline to draw. Harbor keeps its open sea view.
 const INDOOR = !ENV.openSide && !ENV.openSky;
@@ -102,12 +125,12 @@ scene.add(camera);
 const gunScene = new THREE.Scene();
 const gunCam = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.01, 10);
 gunScene.environment = scene.environment;
-gunScene.environmentIntensity = 0.5;
+gunScene.environmentIntensity = 0.78;
 // Lighting for the gun in your hands, matched to the dusk scene: warm sun, cool sky fill.
 gunScene.add(new THREE.HemisphereLight(0xaab8e0, 0x3a2e28, 1.1));
-const gunKey = new THREE.DirectionalLight(0xffd2a8, 1.8);
+const gunKey = new THREE.DirectionalLight(INDOOR ? 0xeaf2ff : ENV.sun.color, 2.1);
 gunKey.position.set(-1, 2, 1.5);
-const gunRim = new THREE.DirectionalLight(0xffb27a, 1.0); // warm sun edge
+const gunRim = new THREE.DirectionalLight(INDOOR ? 0x97c6ff : 0xffbc88, 1.65); // warm sun edge
 gunRim.position.set(-2, 0.6, -1);
 const gunRim2 = new THREE.DirectionalLight(0x9fb4ff, 0.6); // cool fill
 gunRim2.position.set(2, -0.5, -2);
@@ -123,13 +146,8 @@ const gunPass = new RenderPass(gunScene, gunCam);
 gunPass.clear = false;
 gunPass.clearDepth = true;
 composer.addPass(gunPass);
-// Gentle glow: only the brightest lights bloom.
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), ENV.bloom, 0.4, 0.9);
-if (!HIGH) { // Low: compute the glow at half resolution (4x cheaper, looks almost the same)
-  const setBloomSize = bloom.setSize.bind(bloom);
-  bloom.setSize = (w, h) => setBloomSize(Math.round(w / 2), Math.round(h / 2));
-}
-composer.addPass(bloom);
+// Low skips the entire bloom chain, including its intermediate targets.
+if (HIGH) composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), ENV.bloom * .68, .32, 1.1));
 composer.addPass(new OutputPass());
 const grade = makeGradePass();
 grade.uniforms.uFxaa.value = HIGH ? 0 : 1; // smooth jagged edges on Low (High uses multisampling)
@@ -141,7 +159,9 @@ const sun = new THREE.DirectionalLight(ENV.sun.color, ENV.sun.intensity);
 sun.position.set(...ENV.sun.pos);
 sun.castShadow = true;
 sun.shadow.mapSize.set(HIGH ? 2048 : 1024, HIGH ? 2048 : 1024);
-Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, near: 1, far: 160 });
+const shadowSpan = Math.ceil(ARENA.size * 0.72);
+sun.position.setLength(Math.max(sun.position.length(), shadowSpan + 10));
+Object.assign(sun.shadow.camera, { left: -shadowSpan, right: shadowSpan, top: shadowSpan, bottom: -shadowSpan, near: 1, far: shadowSpan * 2 + 40 });
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.03;
 if (!HIGH) sun.shadow.radius = 2.5; // softer shadow edges
@@ -173,6 +193,7 @@ function photo(name, { normal = name, orm = name } = {}) {
   return { map: load(name, 'color', true), normalMap: normal ? load(normal, 'normal') : null, roughnessMap: orm ? load(orm, 'orm') : null };
 }
 const TEX_MAKERS = {
+  timber: () => outdoorTexture('timber'), limewash: () => outdoorTexture('limewash'),
   concrete: () => photo('concrete'),
   wall: () => photo('concrete'),
   brick: () => photo('brick'),
@@ -187,14 +208,14 @@ const TEX_MAKERS = {
 const TEX = {};
 const getTex = (type) => (TEX[type] ??= TEX_MAKERS[type]());
 // How many metres one texture covers, per surface (crates show one texture per face).
-const TILE = { concrete: 4, barrier: 2.5, wall: 5, container: 2.6, steel: 2.5, brick: 2.2, sand: 2.6, corrugated: 2.2, plaster: 5, panel: 3, locker: 2.4 };
+const TILE = { timber: 3, limewash: 4, concrete: 4, barrier: 2.5, wall: 5, container: 2.6, steel: 2.5, brick: 2.2, sand: 2.6, corrugated: 2.2, plaster: 5, panel: 3, locker: 2.4 };
 const surfaceCache = new Map();
 function surface(type, paint) {
   const key = type + ':' + (paint ?? '');
   if (!surfaceCache.has(key)) {
     const t = getTex(type === 'barrier' ? 'concrete' : type);
     const mat = new THREE.MeshStandardMaterial({
-      map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 1,
+      map: t.map, normalMap: t.normalMap ?? null, roughnessMap: t.roughnessMap ?? null, roughness: 1,
       metalness: { container: 0.45, steel: 0.45, panel: 0.35, locker: 0.55, corrugated: 0.4 }[type] ?? 0,
       color: paint ?? ({ container: 0x9a3f2c, panel: 0x8a93a8, locker: 0x3f6fae }[type] ?? 0xffffff),
     });
@@ -208,8 +229,11 @@ let hazardMat = null;
 const getHazard = () => (hazardMat ??= new THREE.MeshStandardMaterial({ map: hazard().map, roughness: 0.8 }));
 
 // Ground
-const S = ARENA.size / 2, WH = ARENA.wallHeight;
+const S = ARENA.size / 2, WH = ARENA.wallHeight, tileSize = ARENA.size / MAP.grid.length;
+const shadeSurface = makeSurfaceLight(MAP);
 const PHOTO_FLOORS = { // name: [texture set, metres per tile, tint]
+  moss: [() => photo('dirt'), 6, [1.04,1.16,.78]],
+  pavers: [() => outdoorTexture('pavers'), 4, [1,1,1]],
   street: [() => photo('asphalt', { normal: 'concrete', orm: 'concrete' }), 5, [1.9, 1.85, 1.8]], dirt: [() => photo('dirt'), 6, [1.25, 1.1, 0.9]],
   slab: [() => photo('slabworn'), 5, [0.85, 0.85, 0.88]], polished: [() => photo('tilefloor'), 3.2, [1.1, 1.1, 1.1]], // worn concrete and marble tiles (Poly Haven, CC0)
 };
@@ -217,16 +241,36 @@ const photoFloor = PHOTO_FLOORS[ENV.floor];
 const ground = photoFloor ? photoFloor[0]() : ENV.floor === 'dock' ? dockFloor() : ENV.floor === 'academy' ? academyFloor() : asphalt();
 for (const t of Object.values(ground)) t?.repeat.set(photoFloor ? ARENA.size / photoFloor[1] : 4, photoFloor ? ARENA.size / photoFloor[1] : 4);
 const floor = new THREE.Mesh(
-  new THREE.PlaneGeometry(ARENA.size, ARENA.size),
+  new THREE.PlaneGeometry(ARENA.size, ARENA.size, 96, 96),
   new THREE.MeshStandardMaterial({
     ...ground, color: photoFloor ? new THREE.Color(...photoFloor[2]) : 0xffffff, roughness: 1, metalness: 0, normalScale: new THREE.Vector2(0.6, 0.6), envMapIntensity: ground.emissiveMap ? 0.6 : 0.25,
     emissive: ground.emissiveMap ? 0xffffff : 0x000000, emissiveIntensity: 0.9, // glowing seams (Neon Academy)
   }),
 );
 floor.rotation.x = -Math.PI / 2;
+shadeSurface(floor);
+if (ENV.landscape) {
+  // Wide, continuous patches break up the tiled surface across long walks.
+  const { position, color } = floor.geometry.attributes;
+  for (let i=0;i<position.count;i++) {
+    const x=position.getX(i), z=position.getY(i);
+    const v=.5+.23*Math.sin(.48*x+.25*z)+.27*Math.sin(.51*z-.3*Math.cos(x));
+    if (MAP.id==='forest') color.setXYZ(i,1.1-.7*v,1.04-.17*v,.92-.5*v);
+    else color.setXYZ(i,1,.99-.07*v,1-.13*v);
+  }
+}
 floor.receiveShadow = true;
 scene.add(floor);
-worldMeshes.push(floor);
+// The lighting grid has 18,432 triangles. A single quad has exactly
+// the same surface for CPU intersection checks.
+function staticProxy(source, geometry) {
+  const proxy = new THREE.Mesh(geometry, source.material);
+  proxy.position.copy(source.position);
+  proxy.quaternion.copy(source.quaternion);
+  proxy.updateMatrixWorld();
+  return proxy;
+}
+worldMeshes.push(staticProxy(floor, new THREE.PlaneGeometry(ARENA.size, ARENA.size)));
 
 const neonMat = (c, k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) });
 const collide = (x, y, z, w, h, d) => colliders.push({ minX: x - w / 2, maxX: x + w / 2, minY: y, maxY: y + h, minZ: z - d / 2, maxZ: z + d / 2 });
@@ -365,6 +409,7 @@ function fitKit(name, parent, w, h, d, y0 = 0, done) {
     done?.(m);
   }).catch((e) => console.warn('model', name, e));
 }
+dressArchitecture(scene, MAP, kitModel, HIGH).catch(e => console.warn('Architecture unavailable', e));
 const hiddenMat = new THREE.MeshBasicMaterial({ visible: false }); // still stops bullets, just is not drawn
 
 // Swap a prop's plain shapes for a model made in Blender (tools/blender/build_props.py, public/models/props) once it
@@ -451,17 +496,55 @@ function addProp([kind, px, pz, rot = 0, color]) {
   if (cw) collide(px, 0, pz, sideways ? cd : cw, ch, sideways ? cw : cd);
 }
 
+// Two shared framed panes for the street facades. Paint the glazing bars,
+// recessed edges and slats into the texture to keep the geometry simple.
+function streetWindow(lit) {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 160;
+  const g = c.getContext('2d');
+  const rect = (color, x, y, w, h) => { g.fillStyle = color; g.fillRect(x, y, w, h); };
+  rect('#211e23', 0, 0, 128, 160);
+  const pane = g.createLinearGradient(0, 0, 22, 155);
+  pane.addColorStop(0, lit ? '#9b5531' : '#52607c');
+  pane.addColorStop(0.55, lit ? '#ffd99a' : '#393744');
+  pane.addColorStop(1, lit ? '#b46c40' : '#181a25');
+  rect(pane, 8, 8, 112, 140);
+  for (let i = 10; i < 80; i += 7) {
+    rect('rgba(15,12,18,0.36)', 8, i, 112, 3);
+    rect('rgba(255,230,185,0.24)', 8, i + 3, 112, 1);
+  }
+  rect('#201e22', 61, 8, 6, 140);
+  rect('#201e22', 8, 80, 112, 6);
+  rect('#655850', 0, 150, 128, 6);
+  rect('#b09c84', 0, 149, 128, 2);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  return new THREE.MeshStandardMaterial({ map, roughness: 0.32, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: lit ? 0.85 : 0.08 });
+}
+let glazing;
 let crateN = 0;
 function addBox(b, type = b.t || 'concrete', paint = b.p) {
   const { x, z, w, h, d } = b;
   const y = b.y || 0;
-  const geo = new THREE.BoxGeometry(w, h, d);
+  const wall = h >= WH - 0.05 && y === 0;
+  // Mid and the two outer districts use different construction materials.
+  if (wall && Math.abs(x) < S * .43 && Math.max(w,d) <= S * .55) {
+    [type, paint] = {
+      forest: ['sand', 0x909780], coast: ['limewash', 0xf4bc80],
+      split: ['concrete', 0xc2b5a4], bazaar: ['plaster', 0xda9260],
+      foundry: ['steel', 0xb1b6bd], facility: ['panel', 0xc2d9e0],
+    }[MAP.id];
+  }
+  const geo = wall ? new THREE.BoxGeometry(w, h, d, Math.ceil(w / 1.25), 6, Math.ceil(d / 1.25))
+    : new THREE.BoxGeometry(w, h, d);
   if (type !== 'crate') boxUV(geo, w, h, d, TILE[type]);
   const m = new THREE.Mesh(geo, surface(type, paint));
   m.position.set(x, y + h / 2, z);
+  if (wall) shadeSurface(m);
   m.castShadow = m.receiveShadow = true;
   scene.add(m);
-  worldMeshes.push(m);
+  worldMeshes.push(wall ? staticProxy(m, new THREE.BoxGeometry(w,h,d)) : m);
   collide(x, y, z, w, h, d);
   if (type === 'crate') { // a real crate model takes the place of the textured box once it has loaded
     const big = h > 2, name = big ? 'crate' : (ENV.crates || ['crate_tarp', 'crate'])[crateN++ % (ENV.crates || [0, 0]).length];
@@ -503,13 +586,15 @@ function addBox(b, type = b.t || 'concrete', paint = b.p) {
     const ledge = new THREE.Mesh(boxUV(new THREE.BoxGeometry(w + 0.3, 0.25, d + 0.3), w + 0.3, 0.25, d + 0.3, 3), surface('concrete'));
     ledge.position.set(x, y + h, z);
     scene.add(ledge);
-    const winMat = new THREE.MeshStandardMaterial({ color: 0x0c0e14, roughness: 0.15, metalness: 0.6, emissive: 0xffc070, emissiveIntensity: 0.0 });
-    const litMat = new THREE.MeshStandardMaterial({ color: 0x0c0e14, roughness: 0.15, metalness: 0.6, emissive: 0xffc890, emissiveIntensity: 0.6 });
+    glazing ??= { geo: new THREE.PlaneGeometry(1.1, 1.3), dark: streetWindow(false), warm: streetWindow(true) };
     for (const [nx, nz, len] of [[0, 1, w], [0, -1, w], [1, 0, d], [-1, 0, d]]) {
       const count = Math.floor(len / 2.2);
       for (let i = 0; i < count; i++) {
         const along = -len / 2 + 1.1 + i * (len - 2.2) / Math.max(1, count - 1);
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.3), Math.random() < 0.35 ? litMat : winMat);
+        const gx = Math.floor((x + S + nx * (w / 2 + 0.1) + (nz ? along : 0)) / tileSize);
+        const gz = Math.floor((z + S + nz * (d / 2 + 0.1) + (nx ? along : 0)) / tileSize);
+        if (MAP.grid[gz]?.[gx] !== '.' || MAP.interiors.some(r => gx >= r.x0 && gx <= r.x1 && gz >= r.z0 && gz <= r.z1)) continue;
+        const win = new THREE.Mesh(glazing.geo, (gx * 13 + gz * 7 + i) % 11 < 4 ? glazing.warm : glazing.dark);
         win.position.set(x + nx * (w / 2 + 0.02) + (nz ? along : 0), y + h - 1.6, z + nz * (d / 2 + 0.02) + (nx ? along : 0));
         win.rotation.y = Math.atan2(nx, nz);
         scene.add(win);
@@ -530,7 +615,7 @@ if (ENV.floor === 'street' && MAP.grid) {
   for (let i = 0; i < 16 && free.length; i++) {
     const [cx, cz] = free.splice(Math.floor(drand() * free.length), 1)[0];
     const holder = new THREE.Group();
-    holder.position.set(-S + (cx + 0.5) * 2.5 + (drand() - 0.5) * 1.2, 0.012, -S + (cz + 0.5) * 2.5 + (drand() - 0.5) * 1.2);
+    holder.position.set(-S + (cx + 0.5) * tileSize + (drand() - 0.5) * 1.2, 0.012, -S + (cz + 0.5) * tileSize + (drand() - 0.5) * 1.2);
     holder.rotation.y = Math.floor(drand() * 4) * Math.PI / 2;
     scene.add(holder);
     if (i % 3 === 0) fitKit('manhole', holder, 0.95, 0.03, 0.95, 0, (m) => m.traverse((o) => { o.castShadow = false; }));
@@ -539,7 +624,7 @@ if (ENV.floor === 'street' && MAP.grid) {
 }
 // Room interiors: themed floors, painted walls and furniture (interiors.js)
 if (MAP.interiors?.length) {
-  decorateRooms({ scene, rooms: MAP.interiors, grid: MAP.grid, cell: 2.5, half: ARENA.size / 2, height: WH, blocked: MAP.reserved,
+  decorateRooms({ scene, shadeSurface, swapFor, rooms: MAP.interiors, grid: MAP.grid, cell: tileSize, half: ARENA.size / 2, height: WH, blocked: MAP.reserved,
     addCollider: (x, z, w, d, h) => collide(x, 0, z, w, h, d) });
 }
 (function contactShadows() {
@@ -572,6 +657,10 @@ if (MAP.interiors?.length) {
 const WALLS = { N: [0, -S - 0.5, ARENA.size + 2, 1], S: [0, S + 0.5, ARENA.size + 2, 1], W: [-S - 0.5, 0, 1, ARENA.size], E: [S + 0.5, 0, 1, ARENA.size] };
 let water = null;
 for (const [side, [x, z, w, d]] of Object.entries(WALLS)) {
+  if (side === 'E' && ENV.landscape === 'coast') {
+    collide(x,0,z,w,WH+20,d);
+    continue;
+  }
   if (side === ENV.openSide) {
     collide(x, 0, z, w, WH + 20, d); // invisible: keeps everyone on the dock
     const rail = surface('steel', 0xd8b21c);
@@ -706,6 +795,7 @@ if (ENV.cranes) {
 // Backdrop: a city skyline with windows (and blinking aviation lights at night)
 (function backdrop() {
   if (INDOOR) return;
+  if (ENV.landscape) return;
   const sk = ENV.skyline;
   const c = document.createElement('canvas');
   c.width = 64; c.height = 128;
@@ -721,9 +811,12 @@ if (ENV.cranes) {
   tex.repeat.set(2, 5);
   const beacons = [];
   for (let i = 0; i < 70; i++) {
-    const a = Math.random() * Math.PI * 2, r = rand(50, 120);
+    const a = Math.random() * Math.PI * 2;
     if (ENV.openSide === 'S' && Math.sin(a) > 0.35) continue; // keep the sea view open
     const w = rand(6, 14), h = rand(12, 75), d = rand(6, 14);
+    // Use the square perimeter at this angle, including the tower footprint.
+    const limit = Math.min((S + w / 2) / Math.abs(Math.cos(a)), (S + d / 2) / Math.abs(Math.sin(a)));
+    const r = limit + rand(5, 60);
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), trimMaterial({
       half: new THREE.Vector3(w / 2, h / 2, d / 2), trim: sk.neon ? [0x00e5ff, 0xff2bd6, 0x8b5cff][i % 3] : 0x9fb4ff,
       intensity: sk.neon ? 0.6 : 0.12, width: 0.2, band: false,
@@ -824,6 +917,7 @@ function cullCharacters() {
   if (!occluders.length) return;
   for (const b of bots) {
     const show = !started || camera.position.y > WH || !behindWalls(b.pos);
+    b.occluded = !show;
     for (const child of b.group.children) child.visible = show;
   }
 }
@@ -832,7 +926,7 @@ function updateCulling() {
   const p = camera.position;
   const ix = Math.floor(p.x / CELL), iz = Math.floor(p.z / CELL);
   const showAll = !started || p.y > WH;
-  const until = performance.now() + 4;
+  const until = performance.now() + 2;
   const ready = !showAll && workOn(ix, iz, until);
   const key = ready ? ix + ',' + iz : 'all';
   if (key !== cullKey) {
@@ -861,6 +955,12 @@ function updateAtmosphere(dt) {
 }
 
 function onResize() {
+  const ratio = pixelRatio();
+  if (ratio !== DPR) {
+    DPR = ratio;
+    renderer.setPixelRatio(DPR);
+    composer.setPixelRatio(DPR);
+  }
   for (const c of [camera, gunCam]) { c.aspect = innerWidth / innerHeight; c.updateProjectionMatrix(); }
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
@@ -1014,12 +1114,40 @@ function pickSpawn(self) {
   return best;
 }
 
+// Prefer a broad opening toward mid. Compute once per spawn using static
+// geometry only, so the facing never reveals where another player is.
+const spawnAngles = new WeakMap();
+function spawnYaw(spawn) {
+  if (spawnAngles.has(spawn)) return spawnAngles.get(spawn);
+  const [x, y, z] = spawn;
+  const mid = Math.atan2(x, z);
+  const walls = colliders.filter(c => c.minY < y + EYE && c.maxY > y + 0.9
+    && c.minX < x + 14 && c.maxX > x - 14 && c.minZ < z + 14 && c.maxZ > z - 14);
+  const count = 24, arc = Math.PI * 2 / count;
+  const depth = Array.from({ length: count }, (_, i) => {
+    const dx = -Math.sin(i * arc), dz = -Math.cos(i * arc);
+    for (let d = 1; d <= 14; d++) {
+      if (walls.some(c => segHits(x, z, x + dx * d, z + dz * d, c))) return d - 1;
+    }
+    return 14;
+  });
+  let best = -Infinity, yaw = mid;
+  for (let i = 0; i < count; i++) {
+    const width = depth[(i + count - 1) % count] + depth[(i + 1) % count];
+    const score = depth[i] + width * 0.45 + 4 * Math.cos(i * arc - mid);
+    if (score > best) { best = score; yaw = i * arc; }
+  }
+  spawnAngles.set(spawn, yaw);
+  return yaw;
+}
+
 function respawn(e) {
   if (!economyOn()) e.nades = { flash: 1, smoke: 1, frag: 1 }; // every life starts with one of each
   const s = pickSpawn(e);
   e.pos.set(s[0], s[1], s[2]);
   e.vel.set(0, 0, 0);
-  e.yaw = Math.atan2(s[0], s[2]); // face the middle
+  e.yaw = spawnYaw(s);
+  e.stepAcc = 0;
   e.hp = MAX_HP;
   e.alive = true;
   e.busy = false;
@@ -1302,10 +1430,27 @@ function hear(pos, range = 60) {
   const dx = pos.x - player.pos.x, dz = pos.z - player.pos.z;
   const d = Math.hypot(dx, dz);
   const right = (Math.cos(player.yaw) * dx - Math.sin(player.yaw) * dz) / (d || 1);
-  return { vol: clamp(1 - d / range, 0, 1), pan: right * Math.min(1, d / 4) * 0.85, far: clamp(d / range, 0, 1) };
+  if (d >= range) return { vol: 0, pan: 0, far: 1 };
+  // Only test full-height walls. Windows and open doors keep their direct sound.
+  const blocked = occluders.some(c => segHits(player.pos.x, player.pos.z, pos.x, pos.z, c));
+  const behind = Math.max(0, (Math.sin(player.yaw) * dx + Math.cos(player.yaw) * dz) / (d || 1));
+  const distance = d / range;
+  return {
+    vol: (1 - distance) * (blocked ? 0.43 : 1) / (1 + 1.2 * distance),
+    pan: right * Math.min(1, d / 2),
+    far: Math.min(1, distance * 0.8 + (blocked ? 0.49 : 0) + behind * 0.13),
+  };
 }
 
 // Footsteps for everyone: one step every ~2.2 m of walking. Crouch-walking is silent.
+function footSurface(pos) {
+  const x = Math.floor((pos.x + S) / tileSize), z = Math.floor((pos.z + S) / tileSize);
+  const room = MAP.interiors.find(r => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
+  const floor = THEMES[room?.theme]?.floor;
+  const material = floor?.[0] === 'photo' ? floor[1] : floor?.[0];
+  return ({ carpet: 'soft', tiles: 'tile', grating: 'metal', concrete: 'hard', wood: 'hard', stone: 'hard' })[material];
+}
+
 function footsteps(dt) {
   for (const e of ents) {
     if (!e.alive) { e.stepAcc = 0; continue; }
@@ -1314,12 +1459,15 @@ function footsteps(dt) {
     if (!e.grounded || sliding || e.crouching || speed < 1.5) continue;
     e.stepAcc = (e.stepAcc || 0) + speed * dt;
     const sprint = speed > 7.8;
-    if (e.stepAcc < (sprint ? 2.6 : 2.2)) continue;
-    e.stepAcc = 0;
-    if (e === player) sfx.step({ vol: sprint ? 0.45 : 0.32, kind: sprint ? 'sprint' : 'walk' });
+    const stride = sprint ? 2.6 : 2.2;
+    if (e.stepAcc < stride) continue;
+    e.stepAcc %= stride;
+    e.leftStep = !e.leftStep;
+    const step = { surface: footSurface(e.pos), left: e.leftStep, kind: sprint ? 'sprint' : 'walk' };
+    if (e === player) sfx.step({ ...step, vol: sprint ? 0.41 : 0.3 });
     else {
       const h = hear(e.pos, 32);
-      if (h.vol > 0) sfx.step({ vol: h.vol * (sprint ? 1.1 : 0.85), pan: h.pan, far: h.far, kind: sprint ? 'sprint' : 'walk' });
+      if (h.vol > 0) sfx.step({ ...step, ...h, remote: true, vol: h.vol * (sprint ? 0.92 : 0.74) });
     }
   }
 }
@@ -1334,6 +1482,7 @@ gunScene.add(vm);
 const VM_BASE = new THREE.Vector3(0.17, -0.16, -0.36);
 const VM_ADS = new THREE.Vector3(0, -0.105, -0.3);
 vm.scale.setScalar(0.62);
+const poseHands = makeHands(gunScene, vm);
 
 // Gun materials: textured gunmetal, polished steel, stippled polymer and walnut wood.
 const GT = {
@@ -1396,6 +1545,10 @@ function applySkin() {
   vmPoly.color.set(s.poly ?? 0xffffff);
   vmWood.color.set(s.wood ?? 0xffffff);
   tintGunPack(s.c, s.panel);
+  for (const model of Object.values(models)) {
+    const f = model.userData.forge;
+    if (f) f.panel.color.set(s.panel ?? f.paint);
+  }
 }
 { // Pulse Rifle: modern carbine (cyan accent)
   const g = new THREE.Group(), accent = accentMat(0x00e5ff, 0.9);
@@ -1562,34 +1715,7 @@ function applySkin() {
   g.userData.muzzle = -0.3;
   models.knife = g;
 }
-{ // Photon Bow: a compound bow held canted, with a glowing string and an energy arrow (rose accent)
-  const g = new THREE.Group(), accent = accentMat(0xff4f7a, 1.3), b = new THREE.Group();
-  part(b, 0.026, 0.17, 0.04, 0.03, 0, -0.3, vmDark);                 // riser
-  part(b, 0.03, 0.085, 0.032, 0.03, -0.035, -0.285, vmPoly, 0.12);   // grip
-  part(b, 0.022, 0.006, 0.03, 0.012, 0.012, -0.3, vmDark);           // arrow rest
-  for (const s of [-1, 1]) {
-    const pts = [[0.03, 0.08, -0.3], [0.028, 0.2, -0.335], [0.016, 0.33, -0.28], [0, 0.42, -0.16]].map(([x, y, z]) => new THREE.Vector3(x, y * s, z));
-    const limb = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.011, 8), vmPoly);
-    limb.scale.x = 0.6; limb.position.x = 0.012; b.add(limb);
-    b.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => p.clone().add(new THREE.Vector3(-0.001, 0, -0.011)))), 20, 0.0022, 5), accent)); // light strip
-    const cam = tube(b, 0.02, 0.008, 0, 0.42 * s, -0.16, vmSteel); cam.rotation.set(0, 0, Math.PI / 2); // wheel at the limb tip
-    part(b, 0.03, 0.03, 0.05, 0.03, 0.095 * s, -0.3, vmSteel);       // limb pocket
-    const str = [new THREE.Vector3(0, 0.42 * s, -0.14), new THREE.Vector3(-0.03, 0, -0.02)];
-    b.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(str[0], str[1]), 1, 0.0016, 5), accent)); // string
-  }
-  b.position.x = 0.03; b.rotation.z = -0.38; // canted, so the riser sits beside the line of sight
-  g.add(b);
-  const arrow = new THREE.Group();
-  tube(arrow, 0.005, 0.5, 0, 0, -0.27, accent);                    // energy shaft
-  const head = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.05, 8), accent);
-  head.rotation.x = -Math.PI / 2; head.position.set(0, 0, -0.54); arrow.add(head);
-  for (const r of [0, Math.PI / 2]) part(arrow, 0.0015, 0.024, 0.05, 0, 0, -0.045, accent, 0, 0, r + Math.PI / 4); // fletching
-  g.add(arrow);
-  g.userData.arrow = arrow;
-  g.position.set(0, 0.07, -0.08);
-  g.userData.muzzle = -0.6;
-  models.bow = g;
-}
+models.bow = photonBow(accentMat(0xff4f7a, 1.35), vmMetal, vmPoly);
 { // Hornet SMG: compact, suppressed, with a vertical foregrip (mint accent)
   const g = new THREE.Group(), accent = accentMat(0x4dffb8, 0.9);
   part(g, 0.066, 0.07, 0.3, 0, 0.02, -0.06);                         // receiver
@@ -1655,7 +1781,7 @@ for (const [id, m] of Object.entries(models)) {
 }
 // Red dot and holo sights: while aiming, a crisp on-screen reticle replaces the 3D dot (exactly where shots go).
 const RETICLE = { rifle: 'dot', smg: 'holo' };
-// Swap in a set of gun models (gunpack.js): 'classic' or 'future', picked in the menu. Add ?oldguns to the URL to
+// Swap in a set of gun models (gunpack.js), picked in the menu. Add ?oldguns to the URL to
 // see the built-in shapes instead.
 const procModels = { ...models }, RETICLE_BASE = { ...RETICLE }, SIGHT_BASE = { ...SIGHT_Y };
 const gunCtx = {
@@ -1669,8 +1795,12 @@ function setGunStyle(style) {
     if (settings.gunStyle !== style) return; // changed again while loading
     for (const id of Object.keys(procModels)) {
       const old = procModels[id], now = models[id], next = pack[id]?.group || old;
-      if (next !== old) { next.position.copy(old.position); next.quaternion.copy(old.quaternion); vm.add(next); }
-      if (now !== next) now.visible = false;
+      if (next !== old) { if (!next.userData.forge) next.position.copy(old.position); next.quaternion.copy(old.quaternion); vm.add(next); }
+      if (now !== next) {
+        now.userData.anim?.mixer.stopAllAction();
+        now.visible = false;
+      }
+      if (id === 'knife' && next.userData.anim) poseHands.bindBlade(next);
       models[id] = next;
       SIGHT_Y[id] = pack[id] ? pack[id].sightY : SIGHT_BASE[id];
       if (pack[id]?.optic) RETICLE[id] = RETICLE_BASE[id] || 'dot';
@@ -1678,7 +1808,9 @@ function setGunStyle(style) {
       else if (RETICLE_BASE[id]) RETICLE[id] = RETICLE_BASE[id];
     }
     applySkin();
-    equip(W.id, true);
+    // Finish the asynchronous swap without resetting ammo, a pending
+    // reload, or the current equip timer during a match.
+    updateViewSlot(W.id);
   });
 }
 setGunStyle(settings.gunStyle);
@@ -1741,9 +1873,9 @@ camera.add(muzzleLight);
 
 const gun = {
   ammo: {}, reserve: {}, reloading: false, reloadEnd: 0, nextFire: 0, bloom: 0, kick: 0, flashT: 0,
-  switchEnd: 0, ads: false, zoom: 0, shotHeld: false,
+  switchEnd: 0, ads: false, zoom: 0, shotHeld: false, pressUntil: -1,
   sprayIdx: 0, lastShotT: -9, pendPitch: 0, pendYaw: 0, scopeLevel: 0, boltStart: -9, boltUntil: 0, pumpStart: -9, shellAt: 0, equipDur: 0.35,
-  swingT: 0, swingMax: 1, swingSide: 1, swingHeavy: false, heavyHeld: false, // knife
+  inspectEnd: 0, swingT: 0, swingMax: 1, swingSide: 1, swingHeavy: false, heavyHeld: false, // knife
 };
 // ---------------------------------------------------------------- weapon feel
 // Per gun: how far the gun model kicks back / up / twists (back, rise, roll), how hard the camera is punched
@@ -1803,11 +1935,31 @@ function refillReserve() { for (const w of WEAPON_LIST) gun.reserve[w.id] = w.re
 const ammoMissing = () => WEAPON_LIST.some((w) => !w.melee && (gun.reserve[w.id] < (w.reserve || 0)));
 refillAmmo();
 
+function updateViewSlot(id) {
+  VM_ADS.set(0, -(SIGHT_Y[id] ?? 0.1) * vm.scale.y, (({ pistol: -0.46, cannon: -0.44, shotgun: -0.34, burst: -0.33 })[id] ?? -0.3) - (settings.gunStyle === 'tactical' && id !== 'pistol' ? 0.14 : 0)); // sight in the middle of the screen; handguns held further out, the long Blender guns too so the stock stays low
+  for (const [k, g] of Object.entries(models)) g.visible = k === id;
+  muzzleFlash.position.z = models[id].userData.muzzle;
+  muzzleFlash.position.y = models[id].userData.forge?.flashY ?? (models[id].position.y + 0.02);
+  if (id === 'bow') VM_ADS.set(0,-.055,-.444);
+  if (models[id].userData.forge) VM_ADS.z = id === 'pistol' || id === 'cannon' ? -.49 : -.46;
+  const flashColor = settings.gunStyle === 'future' || id === 'bow' ? (skinNow().c ?? W.color) : 0xffc583;
+  for (const m of muzzleFlash.children) m.material.color.set(flashColor).multiplyScalar(2.5);
+  muzzleLight.color.set(flashColor);
+  $('crosshair').dataset.w = id;
+}
+
 function equip(id, instant = false) {
   if (!WEAPONS[id] || (W.id === id && !instant)) return;
   if (!owns(player, id)) { if (!instant) sfx.blip(180, 0.05, 0.08); return; } // not bought this round
   if (W.id !== id) prevWeapon = W.id;
+  models[W.id]?.userData.anim?.mixer.stopAllAction();
   W = WEAPONS[id];
+  models[id]?.userData.anim?.mixer.stopAllAction();
+  sfx.cancelReload();
+  gun.pressUntil = -1;
+  gun.shotHeld = false;
+  gun.flashT = gun.swingT = gun.inspectEnd = 0;
+  gun.heavyHeld = false;
   gun.reloading = false;
   gun.burstLeft = 0;
   gun.equipDur = (FEEL[id] || FEEL.rifle).equip;
@@ -1816,14 +1968,7 @@ function equip(id, instant = false) {
   gun.scopeLevel = 0; gun.ads = !W.scope && rmbHeld;
   gun.pendPitch = gun.pendYaw = 0;
   gun.nextFire = gun.switchEnd; // each weapon only waits for the switch animation
-  VM_ADS.set(0, -(SIGHT_Y[id] ?? 0.1) * vm.scale.y, (({ pistol: -0.46, cannon: -0.44, shotgun: -0.34, burst: -0.33 })[id] ?? -0.3) - (settings.gunStyle === 'tactical' && id !== 'pistol' ? 0.14 : 0)); // sight in the middle of the screen; handguns held further out, the long Blender guns too so the stock stays low
-  for (const [k, g] of Object.entries(models)) g.visible = k === id;
-  muzzleFlash.position.z = models[id].userData.muzzle;
-  muzzleFlash.position.y = models[id].position.y + 0.02;
-  const flashColor = skinNow().c ?? W.color;
-  for (const m of muzzleFlash.children) m.material.color.set(flashColor).multiplyScalar(2.5);
-  muzzleLight.color.set(flashColor);
-  $('crosshair').dataset.w = id;
+  updateViewSlot(id);
   updateHud();
   if (!instant) sfx.equip();
 }
@@ -1875,9 +2020,12 @@ addEventListener('keydown', (e) => {
     return;
   }
   const B = settings.binds;
+  if (!locked) {
+    if (e.code === 'Escape' && $('settings').style.display === 'flex') $('closeSettings').click();
+    return;
+  }
   if (e.code === 'Tab') e.preventDefault();
   if (e.code === B.scores && started) $('scoreboard').style.display = 'block';
-  if (!locked) return;
   // While playing, swallow Ctrl shortcuts we can block (Ctrl+D bookmark, Ctrl+S save...).
   if (e.ctrlKey || e.code === 'Space') e.preventDefault();
   keys[e.code] = true;
@@ -1896,6 +2044,11 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === B.buy) { toggleBuyMenu(); return; }
+  if (e.code === B.inspect && player.alive && !gun.reloading && !gun.ads && !firing &&
+      time >= gun.switchEnd && !gun.swingT && !buyMenuOpen && !player.busy) {
+    gun.inspectEnd = time + 1.65;
+    playGunAnim(W.id, 'inspect', 1.65);
+  }
   if (e.code === B.reload) startReload();
   if (e.code === B.flash) throwLocal('flash');
   if (e.code === B.smoke) throwLocal('smoke');
@@ -1919,20 +2072,60 @@ addEventListener('mousemove', (e) => {
 });
 addEventListener('mousedown', (e) => {
   if (!locked) return;
-  if (e.button === 0) firing = true;
+  if (e.button === 0) {
+    firing = true;
+    // A short click can begin and end between animation frames.
+    gun.pressUntil = time + .075;
+    gun.shotHeld = false;
+  }
   if (e.button === 2) { rmbHeld = true; if (W.scope) cycleScope(); else gun.ads = true; }
 });
 addEventListener('mouseup', (e) => {
   if (e.button === 0) firing = false;
   if (e.button === 2) { rmbHeld = false; if (!W.scope) gun.ads = false; }
 });
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; firing = false; gun.ads = false; rmbHeld = false; });
+function clearInput() {
+  for (const k in keys) keys[k] = false;
+  firing = gun.ads = rmbHeld = gun.shotHeld = false;
+  gun.pressUntil = -1;
+  gun.scopeLevel = 0;
+  $('scoreboard').style.display = 'none';
+  toggleChat(false);
+  toggleBuyMenu(false);
+}
+addEventListener('blur', clearInput);
 
+function captured() {
+  locked = true;
+  $('pauseGame').hidden = true;
+  $('menu').style.display = 'none';
+  document.activeElement?.blur();
+}
+function pauseMatch() {
+  if (!started || match.over) return;
+  const solo = net.role === 'solo';
+  $('pauseMap').textContent = MAP.name + ' / ' + M.name;
+  $('pauseTitle').textContent = solo ? 'Match paused' : 'Match in progress';
+  $('pauseNote').textContent = solo ? 'Resume to pick up where you left off.' : 'Your room is still playing. Resume to rejoin.';
+  $('pauseGame').hidden = false;
+  $('resumeGame').focus();
+}
 document.addEventListener('pointerlockchange', () => {
-  locked = document.pointerLockElement === document.body;
-  if (!locked) { firing = false; gun.ads = false; for (const k in keys) keys[k] = false; openMenu(); }
-  else $('menu').style.display = 'none';
+  if (document.pointerLockElement === document.body) return captured();
+  if (!locked) return;
+  locked = false;
+  clearInput();
+  if (!started) openMenu();
+  else pauseMatch();
 });
+$('resumeGame').onclick = lock;
+$('pauseMenu').onclick = () => { openMenu(); $('play').focus(); };
+function menuPage(id) {
+  for (const page of document.querySelectorAll('.menuPage')) page.hidden = page.id !== id;
+  for (const b of document.querySelectorAll('.mast nav button')) b.setAttribute('aria-pressed', String(b.dataset.page === id));
+  $('menu').scrollTop = 0;
+}
+for (const b of document.querySelectorAll('.mast [data-page]')) b.onclick = () => menuPage(b.dataset.page);
 
 // ---------------------------------------------------------------- menu
 const nameEl = $('name'), sensEl = $('sens'), botsEl = $('bots'), diffEl = $('difficulty');
@@ -1960,10 +2153,13 @@ qualEl.onchange = () => {
 };
 
 function openMenu() {
+  $('pauseGame').hidden = true;
+  menuPage('match');
+  $('play').disabled = false;
   $('menu').style.display = 'flex';
   document.body.classList.toggle('prestart', !started);
-  $('play').textContent = started ? 'RESUME' : net.role === 'solo' && roomFromUrl ? 'JOIN ROOM' : 'PLAY';
-  $('restart').style.display = started ? 'block' : 'none';
+  $('play').textContent = started && !match.over ? 'RESUME' : net.role === 'solo' && roomFromUrl ? 'JOIN ROOM' : 'PLAY';
+  $('restart').style.display = started && !match.over ? 'block' : 'none';
 }
 
 function readMenu() {
@@ -1987,7 +2183,7 @@ function buildModePicker() {
   $('modes').innerHTML = Object.entries(MODES).map(([id, m]) =>
     `<button type="button" class="md ${id === selectedMode ? 'on' : ''}" data-id="${id}" aria-pressed="${id === selectedMode}">${m.name}</button>`).join('');
   const m = MODES[selectedMode];
-  $('modeDesc').textContent = m.desc + (m.teams ? ' Tip: 3 bots = 2v2, 5 bots = 3v3, 7 bots = 4v4.' : '');
+  $('modeDesc').textContent = m.desc;
 }
 $('modes').addEventListener('click', (e) => {
   const btn = e.target.closest('.md');
@@ -1998,59 +2194,18 @@ $('modes').addEventListener('click', (e) => {
 
 // End screen buttons
 $('endAgain').onclick = () => { $('endscreen').style.display = 'none'; readMenu(); setupMatch(); started = true; lock(); };
-$('endMenu').onclick = () => { $('endscreen').style.display = 'none'; };
+$('endMenu').onclick = () => { $('endscreen').style.display = 'none'; openMenu(); };
 
-// Avatar picker: portraits are rendered once with a small separate renderer.
+// Stills captured from the arena and operator models keep the lobby GPU idle.
 let avatarDirty = false;
-function renderPortraits() {
-  const W = 160, H = 192;
-  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-  r.setPixelRatio(1);
-  r.setSize(W, H);
-  r.toneMapping = THREE.ACESFilmicToneMapping;
-  const sc = new THREE.Scene();
-  sc.add(new THREE.HemisphereLight(0x99aaff, 0x332244, 1.6));
-  const key = new THREE.DirectionalLight(0xffffff, 2.4);
-  key.position.set(-1.5, 2.5, -3);
-  sc.add(key);
-  const cam = new THREE.PerspectiveCamera(30, W / H, 0.1, 20);
-  cam.position.set(0.9, 1.4, -3.7);
-  cam.lookAt(0, 1.05, 0);
-  const urls = {};
-  for (const a of AVATARS) {
-    const av = buildAvatar(a.id, a.color);
-    av.animate(0.016, 0);
-    sc.add(av.group);
-    r.render(sc, cam);
-    urls[a.id] = r.domElement.toDataURL();
-    sc.remove(av.group);
-  }
-  r.dispose();
-  r.forceContextLoss();
-  return urls;
-}
-// Map picker: each card shows a tiny sky/ground preview. Picking another map reloads with it.
-const MAP_LOOK = {
-  yard: ['linear-gradient(#1a2348, #4a3058 55%, #e07a4a)', '#2a2a2e'],
-  harbor: ['linear-gradient(#3a78c8, #8fb8e8 60%, #dfe8f0)', '#a8a49a'],
-  alley: ['linear-gradient(#05040d, #1a0b2e 55%, #6a1450)', '#14141c'],
-  bazaar: ['linear-gradient(#3a78c8, #d8c8a0 62%, #e8cf9a)', '#a89270'],
-  foundry: ['linear-gradient(#05070c, #1a1612 60%, #6a3a1a)', '#1a1a1e'],
-  facility: ['linear-gradient(#0a0e16, #1c2636 55%, #3a5a78)', '#2a2e36'],
-  split: ['linear-gradient(#1a2348, #6a3a58 55%, #ffa060)', '#3a3430'],
-  academy: ['linear-gradient(#020414, #0e1440 55%, #3a1a6a)', 'linear-gradient(90deg, #14182a 45%, #00b8ff 45% 50%, #14182a 50%)'],
-  transit: ['linear-gradient(#050814, #10203a 55%, #00b8ff)', '#1c2028'],
-  rooftop: ['linear-gradient(#1a2040, #4a2858 55%, #ff2bd6)', '#2c303a'],
-  vault: ['linear-gradient(#040a14, #0e2438 55%, #00e5ff)', '#1a222c'],
-  canal: ['linear-gradient(#1a1828, #4a3238 55%, #ff8a00)', '#2e2622'],
-};
 function buildMapPicker() {
-  $('maps').innerHTML = MAPS.map((m) => {
-    const [skyCss, groundCss] = MAP_LOOK[m.id] || ['#223', '#333'];
-    return `<button type="button" class="mp ${m.id === MAP.id ? 'on' : ''}" data-id="${m.id}" title="${m.tag}" aria-pressed="${m.id === MAP.id}">` +
-      `<div class="sky" style="background:${skyCss};--ground:${groundCss}"></div><span>${m.name}</span></button>`;
-  }).join('');
-  $('menuSub').textContent = `Practice vs bots · ${MAP.tag}`;
+  $('maps').innerHTML = MAPS.map(m =>
+    `<button type="button" class="mp ${m.id === MAP.id ? 'on' : ''}" data-id="${m.id}" title="${m.tag}" aria-pressed="${m.id === MAP.id}">` +
+    `<img src="./previews/${m.id}.webp" alt=""><span>${m.name}</span></button>`).join('');
+  $('menu').style.setProperty('--view', `url("./previews/${MAP.id}.webp")`);
+  $('mapNumber').textContent = 'Map ' + String(MAPS.indexOf(MAP)+1).padStart(2,'0') + ' / ' + (ENV.openSky ? 'Outdoor' : 'Indoor');
+  $('mapTitle').textContent = MAP.name;
+  $('menuSub').textContent = MAP.tag;
 }
 $('maps').addEventListener('click', (e) => {
   const btn = e.target.closest('.mp');
@@ -2063,22 +2218,25 @@ $('maps').addEventListener('click', (e) => {
   setTimeout(() => location.reload(), 30);
 });
 
-let portraits = {};
+
 function buildPicker() {
+  const current = avatarById(settings.avatar);
+  $('profile').querySelector('img').src = './previews/' + current.id + '.png';
+  $('profile').querySelector('span').textContent = current.name;
   $('avatars').innerHTML = AVATARS.map((a) =>
     `<button type="button" class="av ${a.id === settings.avatar ? 'on' : ''}" data-id="${a.id}" style="--ac:${hex(a.color)}" aria-pressed="${a.id === settings.avatar}">` +
-    `<img src="${portraits[a.id] || ''}" alt="" /><span>${a.name}</span></button>`).join('');
+    `<img src="./previews/${a.id}.png" alt="" /><span>${a.name}</span></button>`).join('');
   $('avatarTag').textContent = avatarById(settings.avatar).tag;
 }
 const TINTS = ['', '#ff4d6d', '#4dd2ff', '#ffd23c', '#9d7cff', '#7cff9f', '#ffffff'];
 function buildLooks() {
-  $('tints').innerHTML = TINTS.map((t) => `<button type="button" class="sw ${t === settings.tint ? 'on' : ''}" data-t="${t}" title="${t ? 'Color ' + t : 'Original color'}" aria-pressed="${t === settings.tint}" style="--c:${t || hex(avatarById(settings.avatar).color)}">${t ? '' : '↺'}</button>`).join('');
+  $('tints').innerHTML = TINTS.map((t) => `<button type="button" class="sw ${t === settings.tint ? 'on' : ''}" data-t="${t}" aria-label="${t || 'Original color'}" title="${t || 'Original color'}" aria-pressed="${t === settings.tint}" style="--c:${t || hex(avatarById(settings.avatar).color)}">${t ? '' : '↺'}</button>`).join('');
   $('gunsets').innerHTML = GUN_STYLES.map((g) => `<button type="button" class="gs ${g.id === settings.gunStyle ? 'on' : ''}" data-g="${g.id}" aria-pressed="${g.id === settings.gunStyle}">${g.name}</button>`).join('');
-  $('skins').innerHTML = SKINS.map((s) => `<button type="button" class="sw ${s.id === settings.skin ? 'on' : ''}" data-s="${s.id}" title="${s.name}" aria-pressed="${s.id === settings.skin}" style="--c:${s.c ? hex(s.c) : '#8a93a8'}">${s.c ? '' : '↺'}</button>`).join('');
+  $('skins').innerHTML = SKINS.map((s) => `<button type="button" class="sw ${s.id === settings.skin ? 'on' : ''}" data-s="${s.id}" aria-label="${s.name}" title="${s.name}" aria-pressed="${s.id === settings.skin}" style="--c:${s.c ? hex(s.c) : '#8a93a8'}">${s.c ? '' : '↺'}</button>`).join('');
 }
 $('tints').addEventListener('click', (e) => {
   const b = e.target.closest('.sw'); if (!b) return;
-  settings.tint = b.dataset.t; player.color = avColor(); saveSettings(); if (started) avatarDirty = true; buildLooks();
+  settings.tint = b.dataset.t; player.color = avColor(); saveSettings(); avatarDirty = true; buildLooks();
 });
 $('gunsets').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b || b.dataset.g === settings.gunStyle) return;
@@ -2094,7 +2252,7 @@ $('avatars').addEventListener('click', (e) => {
   settings.avatar = btn.dataset.id;
   player.color = avColor();
   saveSettings();
-  if (started) avatarDirty = true; // bots get re-picked on resume
+  avatarDirty = true; // bots get re-picked on resume
   buildPicker();
   buildLooks();
 });
@@ -2109,7 +2267,11 @@ if (TEST) {
 
 function lockFailed() {
   if (locked) return;
-  if (TEST) { locked = true; $('menu').style.display = 'none'; return; } // automated checks only
+  if (TEST) { captured(); return; } // Automated checks only
+  if (!$('pauseGame').hidden) {
+    $('pauseNote').textContent = 'Mouse capture was blocked. Wait a moment, then select Resume again.';
+    return;
+  }
   $('status').textContent = "Couldn't capture the mouse. Click PLAY again (open the game in Chrome or Edge if this keeps happening).";
 }
 document.addEventListener('pointerlockerror', lockFailed);
@@ -2118,15 +2280,15 @@ function lock() {
   sfx.init();
   // Raw mouse input first (no OS acceleration); fall back to a plain lock if it isn't supported.
   let p;
-  try { p = document.body.requestPointerLock({ unadjustedMovement: true }); } catch { p = null; }
+  try { p = document.body.requestPointerLock({ unadjustedMovement: true }); } catch { p = false; }
   const plain = () => {
     try {
       const p2 = document.body.requestPointerLock();
       if (p2 && p2.catch) p2.catch(lockFailed);
     } catch { lockFailed(); }
   };
-  if (p && p.catch) p.catch(plain);
-  else if (!p) plain();
+  if (p === false) plain();
+  else if (p && p.catch) p.catch(plain);
 }
 
 // Safety net: if the tab is about to close mid-match (e.g. an accidental Ctrl+W), ask first.
@@ -2136,14 +2298,25 @@ addEventListener('beforeunload', (e) => {
   e.returnValue = '';
 });
 
-// If the graphics driver resets, restart on Low instead of freezing on a black screen.
+// Three rebuilds GPU resources when the context returns. Preserve match state.
+let graphicsLost = false;
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
-  settings.quality = 'low';
-  saveSettings();
-  window.showGameError?.('Graphics crashed (GPU reset). Restarting on Low graphics...');
-  started = false; // skip the leave-site prompt
-  setTimeout(() => location.reload(), 2000);
+  graphicsLost = true;
+  if (document.pointerLockElement) document.exitPointerLock();
+  window.showGameError?.('Graphics interrupted. Waiting for the browser to restore the display…');
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  // The lost context already discarded the old target. Disposing it here
+  // would send stale graphics handles to the replacement context.
+  lighting = studioLighting();
+  scene.environment = gunScene.environment = lighting.texture;
+  graphicsLost = false;
+  $('errbox').style.display = 'none';
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = HIGH;
+  renderer.shadowMap.needsUpdate = true;
+  onResize();
 });
 
 // Clicking the game view while the mouse isn't captured grabs it again.
@@ -2154,7 +2327,8 @@ $('play').onclick = () => {
   const botsChanged = readMenu();
   $('status').textContent = '';
   if (isClient()) { lock(); return; } // the host controls the match
-  if (!started || botsChanged || match.over) { setupMatch(); started = true; }
+  if (botsChanged || match.over || mode !== selectedMode) setupMatch();
+  started = true;
   document.body.classList.remove('prestart');
   lock();
 };
@@ -2340,7 +2514,7 @@ function updatePlayer(dt) {
     // Can't stand up if something is right above our head.
     const blockedAbove = stance.crouch > 0.5 && !!hitBox(player.pos, H);
     const crouching = crouchKey || blockedAbove;
-    stance.sprinting = sprintKey && f > 0 && !crouching && gun.zoom < 0.3 && !(firing && !W.melee);
+    stance.sprinting = sprintKey && f > 0 && !crouching && gun.zoom < 0.3 && !((firing || gun.pressUntil >= time) && !W.melee);
     let speed = MOVE.walk * (W.speed || 1) * (1 - gun.zoom * (W.scope ? 0.55 : 0.35)); // knife is fast, aiming is slow
     if (crouching) speed *= MOVE.crouch;
     else if (stance.sprinting) speed *= MOVE.sprint;
@@ -2381,7 +2555,7 @@ function updatePlayer(dt) {
       player.pos.y = b.maxY + 1e-3;
       player.pos.x += wx * (R + 0.12); player.pos.z += wz * (R + 0.12);
       if (hitBox(player.pos, player.height)) player.pos.copy(old);
-      else { v.y = 0; v.x *= 0.6; v.z *= 0.6; stance.mantleCd = time + 0.45; feel.stepOff -= rise; sfx.step({ kind: 'land', vol: 0.3 }); }
+      else { v.y = 0; v.x *= 0.6; v.z *= 0.6; stance.mantleCd = time + 0.45; feel.stepOff -= rise; sfx.step({ kind: 'land', surface: footSurface(player.pos), vol: 0.3 }); }
     }
   }
   if (player.stepRise) { feel.stepOff -= player.stepRise; player.stepRise = 0; } // smooth the camera over steps
@@ -2392,10 +2566,11 @@ function melee() {
   if (!gun.ads) gun.heavyHeld = false;
   if (!player.alive || time < gun.nextFire || cantShoot()) return;
   const heavy = gun.ads && !gun.heavyHeld;
-  if (!heavy && !firing) return;
+  if (!heavy && !firing && gun.pressUntil < time) return;
+  gun.pressUntil = -1;
   if (heavy) gun.heavyHeld = true;
   gun.nextFire = time + (heavy ? W.heavyInterval : W.interval) / 1000;
-  if (heavy) playGunAnim(W.id, 'stab', W.heavyInterval / 1000);
+  if (heavy) playGunAnim(W.id, 'stab', 0.42);
   gun.swingT = gun.swingMax = heavy ? 0.42 : 0.28;
   gun.swingHeavy = heavy;
   gun.swingSide *= -1;
@@ -2440,10 +2615,15 @@ function handleFire() {
     gun.reloading = false;
     updateHud();
   }
+  if (!player.alive || cantShoot() || gun.reloading) {
+    gun.pressUntil = -1;
+    return;
+  }
   if (W.melee) { melee(); return; }
   if (!firing) gun.shotHeld = false;
   const bursting = gun.burstLeft > 0 && !gun.reloading; // the rest of a burst keeps firing after you let go
-  if (!(firing || bursting) || !player.alive || gun.reloading || time < gun.nextFire || cantShoot()) return;
+  if (!(firing || bursting || gun.pressUntil >= time) || time + 1e-8 < gun.nextFire) return;
+  gun.pressUntil = -1;
   if (!W.auto && gun.shotHeld && !bursting) return; // shotgun & sniper: one shot per click
   if (gun.ammo[W.id] <= 0) {
     gun.burstLeft = 0;
@@ -2451,9 +2631,15 @@ function handleFire() {
     else if (!gun.shotHeld) { gun.shotHeld = true; sfx.blip(160, 0.04, 0.08); centerMsg('OUT OF AMMO · find an ammo box or switch weapon', 1200); }
     return;
   }
+  // Anchor consecutive shots to their scheduled times. Only carry one
+  // frame of lateness, never replay a backlog after pausing or switching.
+  const continuous = bursting || (W.auto && gun.shotHeld && time - gun.nextFire <= .050001);
+  const start = continuous ? Math.max(gun.nextFire, time - .05) : time;
   gun.shotHeld = true;
   if (W.burst) gun.burstLeft = bursting ? gun.burstLeft - 1 : W.burst - 1;
-  gun.nextFire = time + ((W.burst && gun.burstLeft > 0 ? W.burstGap : W.interval) / 1000);
+  // Queue the sound before collision tests and effects, in the same tick as the animation.
+  sfx.weapon(W);
+  gun.nextFire = start + ((W.burst && gun.burstLeft > 0 ? W.burstGap : W.interval) / 1000);
   { const c = models[W.id]?.userData.anim?.actions.fire; if (c) playGunAnim(W.id, 'fire', Math.min(c.getClip().duration, Math.max(0.06, (W.burst ? W.burstGap : W.interval) / 1000))); }
   gun.ammo[W.id]--;
   player.shots = (player.shots || 0) + 1;
@@ -2472,7 +2658,11 @@ function handleFire() {
 
   const targets = worldMeshes.slice();
   for (const b of bots) if (b.alive && areEnemies(player, b)) targets.push(b.body, b.head); // shots pass through teammates
-  const muzzle = new THREE.Vector3(0.16 * (1 - gun.zoom), -0.13 + 0.05 * gun.zoom, -0.75).applyMatrix4(camera.matrixWorld);
+  // The bow occupies the left side of the first-person layer.
+  const muzzle = W.id === 'bow'
+    ? new THREE.Vector3(-.158 + .117 * gun.zoom, -.137 + .101 * gun.zoom, -.75)
+    : new THREE.Vector3(.16 * (1 - gun.zoom), -.13 + .05 * gun.zoom, -.75);
+  muzzle.applyMatrix4(camera.matrixWorld);
   const hits = new Map(); // bot -> total damage from this shot
   const ends = [];
   const sniper = W.id === 'sniper';
@@ -2497,7 +2687,11 @@ function handleFire() {
       if (W.pellets === 1 || i % 3 === 0) impactPuff(end, hit.face?.normal ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : null);
       decal(hit, W.color);
     }
-    tracer(muzzle, end, W.color, sniper ? 2.5 : W.pellets > 1 ? 0.7 : 1, sniper ? 0.3 : 0.07);
+    if ((settings.gunStyle === 'tactical' || settings.gunStyle === 'forge') && W.id !== 'bow') {
+      tracer(muzzle, end, 0xb08054, sniper ? 1.3 : W.pellets > 1 ? .35 : .56, sniper ? .105 : .043);
+    } else {
+      tracer(muzzle, end, W.color, sniper ? 2.5 : W.pellets > 1 ? .7 : 1, sniper ? .3 : .07);
+    }
     ends.push(end);
   }
 
@@ -2514,20 +2708,27 @@ function handleFire() {
     sfx.hit(headAny);
   }
 
-  gun.flashT = W.auto ? 0.04 : 0.07;
+  gun.flashT = W.auto ? .034 : .052;
+  muzzleFlash.rotation.z = Math.random() * Math.PI;
+  const flare = W.id === 'shotgun' ? 1.55 : W.scope ? 1.4 : W.id === 'bow' ? .4 : 1;
+  muzzleFlash.scale.setScalar(flare * rand(.72, 1.05));
   const si = gun.sprayIdx, ramp = Math.min(1, si / 5);
   // The aim climbs (smoothly, over a few frames) and drifts sideways in a pattern you can learn.
   gun.pendPitch += W.kick * rand(0.85, 1.15) * (1 + Math.min(si, 8) * 0.04);
   gun.pendYaw += W.kick * (Math.sin(si * 0.9) * 0.45 * ramp + rand(-0.12, 0.12)) * F.sway * 2;
   // The gun and the camera get kicked: this is the "weight" of each weapon.
-  imp(vmz, F.back * rand(0.85, 1.15)); imp(vmrx, F.rise * rand(0.85, 1.15));
-  imp(vmry, rand(-1, 1) * F.roll * 0.6); imp(vmrz, rand(-1, 1) * F.roll);
-  imp(cpP, F.punch); imp(cpY, rand(-1, 1) * F.pyaw); imp(cpR, rand(-1, 1) * F.prol);
+  // Put the first part of the motion on the firing frame, then settle on springs.
+  const forge = models[W.id].userData.forge;
+  if (forge) forge.firedAt = time;
+  vmz.x += F.back * (forge ? .56 : .41);
+  vmrx.x += F.rise * .18;
+  imp(vmz, F.back * (forge ? 1.84 : 1.55)); imp(vmrx, F.rise * (forge ? 1.28 : 1.15));
+  imp(vmry, rand(-.36, .36) * F.roll); imp(vmrz, rand(-.65, .15) * F.roll);
+  imp(cpP, F.punch * .85); imp(cpY, rand(-.65, .65) * F.pyaw); imp(cpR, rand(-.5, .5) * F.prol);
   feel.fovK = Math.max(feel.fovK, F.punch * 55);
   if (F.shell) ejectShell();
   if (W.scope) { gun.boltStart = time; gun.boltUntil = time + 0.7; gun.shellAt = time + 0.55; } // the scope drops while the bolt cycles
   if (W.id === 'shotgun') { gun.pumpStart = time + 0.18; gun.shellAt = time + 0.3; }
-  sfx.weapon(W);
   if (gun.ammo[W.id] === 0) startReload();
   updateHud();
 }
@@ -2881,7 +3082,7 @@ function botShoot(b, tgt, dist, d, bg) {
   sendShot(b.id, origin, [end], w, w.id === 'rifle' ? b.color : w.color);
   b.model.kick();
   const h = hear(b.pos, 90);
-  sfx.gun(w.id, { vol: h.vol * 0.8, pan: h.pan, far: h.far });
+  sfx.gun(w.id, { ...h, remote: true, vol: h.vol * 0.7 });
 }
 
 // ---------------------------------------------------------------- game modes: Demolition, match end
@@ -3181,6 +3382,7 @@ function endMatch({ team, winner, draw, st }) {
   $('endTable').innerHTML = endTableHtml(st);
   const acc = player.shots ? Math.round(100 * (player.hits || 0) / player.shots) : 0;
   $('endMe').textContent = `You: K/D ${(player.kills / Math.max(1, player.deaths)).toFixed(2)} · accuracy ${acc}% (${player.hits || 0}/${player.shots || 0} shots) · ${player.heads || 0} headshots`;
+  $('pauseGame').hidden = true;
   $('endscreen').style.display = 'flex';
   $('death').style.display = 'none';
   if (title === 'VICTORY') [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => sfx.blip(f, 0.18, 0.2), i * 140));
@@ -3464,7 +3666,7 @@ function updateEconomyHud() {
 // ---------------------------------------------------------------- settings panel: FOV, crosshair, keys
 const BIND_LABELS = {
   forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump', sprint: 'Sprint',
-  crouch: 'Crouch / slide', reload: 'Reload', use: 'Plant / defuse', buy: 'Buy menu', lastWeapon: 'Last weapon', scores: 'Scoreboard',
+  crouch: 'Crouch / slide', reload: 'Reload', inspect: 'Inspect', use: 'Plant / defuse', buy: 'Buy menu', lastWeapon: 'Last weapon', scores: 'Scoreboard',
   flash: 'Throw flashbang', smoke: 'Throw smoke', frag: 'Throw frag', ping: 'Ping where you look', chat: 'Quick chat',
 };
 const XH_COLORS = ['#ffffff', '#00e5ff', '#7cff4f', '#ffe600', '#ff2bd6', '#ff3b3b'];
@@ -3505,8 +3707,8 @@ function buildSettings() {
   applyCrosshair();
   buildBindList();
 }
-$('openSettings').onclick = () => { $('settings').style.display = 'flex'; buildSettings(); };
-$('closeSettings').onclick = () => { rebinding = null; $('settings').style.display = 'none'; saveSettings(); };
+$('openSettings').onclick = () => { $('settings').style.display = 'flex'; $('menu').inert = true; buildSettings(); $('fov').focus(); };
+$('closeSettings').onclick = () => { rebinding = null; $('settings').style.display = 'none'; $('menu').inert = false; $('openSettings').focus(); saveSettings(); };
 $('resetSettings').onclick = () => {
   Object.assign(settings, { fov: 78, xhStyle: 'crossdot', xhColor: '#ffffff', binds: { ...DEFAULT_BINDS } });
   BASE_FOV = settings.fov;
@@ -3614,7 +3816,7 @@ function onShot(m) {
     burst(end, m.c ?? w.color, w.pellets > 1 ? 1 : 3);
   }
   const h = hear(o, 90);
-  sfx.gun(w.id, { vol: h.vol * 0.8, pan: h.pan, far: h.far });
+  sfx.gun(w.id, { ...h, remote: true, vol: h.vol * 0.7 });
   const shooter = entById(m.id);
   if (shooter && shooter.model) shooter.model.kick();
 }
@@ -3658,7 +3860,7 @@ function onState(m) {
   if (!e || !e.human) return;
   e.pitch = +m.pitch || 0;
   e.grounded = !!m.g;
-  e.crouching = !!m.cr;
+  e.crouching = !!m.cr; e.sliding = !!m.sl;
   e.actHeld = !!m.act;
   if (m.w && e.weapon?.id !== m.w && WEAPONS[m.w]) setEntWeapon(e, m.w);
   if (e.alive && Array.isArray(m.p) && m.p.every(Number.isFinite)) pushPose(e, m.p[0], m.p[1], m.p[2], +m.yaw || 0);
@@ -3686,6 +3888,7 @@ function hostNet(dt) {
     e.kills, e.deaths, e === player ? W.id : (e.weapon?.id || 'rifle'), e.name,
     e === player ? settings.avatar : e.avatar, e.color, e === player || e.human ? 1 : 0,
     e.money || 0, Math.ceil(e.armor || 0), e.owned ? [...e.owned].join(',') : '', nadeStr(e),
+    e.crouching ? 1 : 0, (e === player ? stance.sliding : e.sliding) ? 1 : 0,
   ]);
   const c = charge;
   netSend({
@@ -3706,7 +3909,7 @@ function clientNet(dt) {
     stateAcc = 0;
     const r = (v) => Math.round(v * 100) / 100;
     netSend({ t: 'state', p: [r(player.pos.x), r(player.pos.y), r(player.pos.z)], yaw: r(player.yaw), pitch: r(player.pitch),
-      g: player.grounded ? 1 : 0, cr: player.crouching ? 1 : 0, act: isDown('use') ? 1 : 0, w: W.id });
+      g: player.grounded ? 1 : 0, cr: player.crouching ? 1 : 0, sl: stance.sliding ? 1 : 0, act: isDown('use') ? 1 : 0, w: W.id });
   }
   player.busy = isDown('use') && charge.actor === player;
   if (charge.state === 'planted') { charge.timer -= dt; chargeBeep(); }
@@ -3728,7 +3931,7 @@ function setupClient() {
 
 function onSnap(s) {
   const seen = new Set();
-  for (const [id, x, y, z, yaw, hp, alive, team, kills, deaths, w, name, avatar, color, human, money, armor, owned, nd] of s.E) {
+  for (const [id, x, y, z, yaw, hp, alive, team, kills, deaths, w, name, avatar, color, human, money, armor, owned, nd, crouch, slide] of s.E) {
     seen.add(id);
     if (id === player.id) {
       if (hp < player.hp && player.alive) { flash($('vignette'), 0.9); flinch(player.hp - hp); }
@@ -3751,6 +3954,7 @@ function onSnap(s) {
     } else if (alive && !e.alive) snapPose(e, x, y, z, yaw); // just respawned: jump there, don't slide
     else if (alive) pushPose(e, x, y, z, yaw);
     if (hp < e.hp && alive) e.flash = 0.1;
+    e.crouching = !!crouch; e.sliding = !!slide;
     e.hp = hp; e.alive = !!alive; e.kills = kills; e.deaths = deaths;
     if (e.alive && e.model?.dying) e.model.revive();
     e.group.visible = e.alive || !!e.model?.dying;
@@ -3839,6 +4043,7 @@ function onEvent(ev) {
       $('feed').innerHTML = '';
       player.streak = 0; player.shots = 0; player.hits = 0;
       match.over = false;
+      if (!locked && $('menu').style.display === 'none') pauseMatch();
       return;
   }
 }
@@ -3970,12 +4175,16 @@ $('leaveRoom').onclick = () => {
 
 // ---------------------------------------------------------------- main loop
 const clock = new THREE.Clock();
+let shadowAt = -1, shadowCell;
 let bob = 0, scopedShown = false, sightedShown = false;
 const vmPos = new THREE.Vector3();
 
 function frame() {
   requestAnimationFrame(frame);
-  tick(Math.min(clock.getDelta(), 0.05));
+  const dt = Math.min(clock.getDelta(), .05);
+  if (!started || ((!locked || graphicsLost) && net.role === 'solo')) return;
+  tick(dt);
+  if (graphicsLost || $('menu').style.display !== 'none' || document.hidden) return;
   composer.render();
 }
 
@@ -4123,12 +4332,12 @@ function nadeFx(ty, p) {
   const h = hear(p, 90);
   if (ty === 'frag') {
     burst(p, 0xffa040, 40, 0.2); burst(p, 0xffffff, 12, 0.1);
-    sfx.boom(Math.max(0.2, h.vol * 1.3), h.far);
+    sfx.boom(Math.max(0.2, h.vol * 1.3), h.far, h.pan);
   } else if (ty === 'flash') {
     burst(p, 0xffffff, 30, 0.16);
-    sfx.shot(Math.max(0.15, h.vol * 1.1), 2.6, 0.2);
-    if (h.vol > 0.1) sfx.blip(3200, 0.5, 0.06 * h.vol, 'sine');
-  } else sfx.shot(Math.max(0.1, h.vol * 0.5), 4, 0.5);
+    sfx.shot(Math.max(0.15, h.vol * 1.1), 2.6, 0.2, h);
+    if (h.vol > 0.1) sfx.blip(1800, 0.16, 0.035 * h.vol, 'sine');
+  } else sfx.shot(Math.max(0.1, h.vol * 0.5), 4, 0.5, h);
 }
 function removeNade(i) { scene.remove(nades[i].mesh); nades.splice(i, 1); }
 
@@ -4440,7 +4649,13 @@ function tick(dt) {
     b.group.rotation.y = b.yaw;
     b.flash = Math.max(0, b.flash - dt);
     b.model.setFlash(b.flash > 0);
-    if (b.alive || b.model.dying) b.model.animate(dt, Math.hypot(b.vel.x, b.vel.z), !!b.crouching);
+    // Keep hidden rigs warm at a reduced rate. Movement, networking and
+    // hit volumes still update on every simulation tick.
+    b.poseTime = (b.poseTime || 0) + dt;
+    if ((b.alive || b.model.dying) && (!b.occluded || b.model.dying || b.poseTime >= .05)) {
+      b.model.animate(b.poseTime, Math.hypot(b.vel.x, b.vel.z), !!b.crouching, !!b.sliding);
+      b.poseTime = 0;
+    }
   }
 
   // Aim-down-sights zoom (right mouse)
@@ -4470,7 +4685,7 @@ function tick(dt) {
   if (player.grounded && speed > 1) bob += dt * speed * 1.6;
   const bobAmt = (player.grounded && !stance.sliding ? Math.min(speed / 7, 1.2) : 0) * (1 - gun.zoom * 0.8) * (1 - stance.crouch * 0.5);
   if (!started) {
-    // Menu: slow cinematic orbit around the arena
+    // Camera fallback for the pre-match test renderer
     const a = uTime.value * 0.045;
     camera.position.set(Math.sin(a) * 24, 8.5 + Math.sin(a * 0.7) * 1.5, Math.cos(a) * 24);
     camera.lookAt(0, 3, 0);
@@ -4490,7 +4705,7 @@ function tick(dt) {
       feel.roll += (-lateral * 0.0025 - feel.roll) * (1 - Math.exp(-6 * dt));
       if (player.grounded && !feel.wasGrounded && feel.prevVy < -6) {
         feel.dip = Math.min(-feel.prevVy * 0.012, 0.16);
-        sfx.step({ kind: 'land', vol: Math.min(0.7, -feel.prevVy * 0.05) });
+        sfx.step({ kind: 'land', surface: footSurface(player.pos), vol: Math.min(0.7, -feel.prevVy * 0.05) });
       }
       feel.dip *= Math.exp(-7 * dt);
       feel.stepOff *= Math.exp(-14 * dt);
@@ -4508,42 +4723,82 @@ function tick(dt) {
   }
 
   // Viewmodel: bob, recoil, sway, reload, weapon switch, aiming
-  for (const s of [vmz, vmrx, vmry, vmrz, cpP, cpY, cpR]) stepSpring(s, dt);
+  // Short translation followed by a slower return of the hands.
+  stepSpring(vmz, dt, 470, 33);
+  for (const s of [vmrx, vmry, vmrz]) stepSpring(s, dt, 295, 26);
+  for (const s of [cpP, cpY, cpR]) stepSpring(s, dt, 220, 23);
   swayX *= Math.exp(-10 * dt); swayY *= Math.exp(-10 * dt);
+  if (gun.inspectEnd && (gun.ads || firing || gun.lastShotT === time || gun.reloading || player.busy || stance.sprinting || !player.alive || time >= gun.inspectEnd)) {
+    models[W.id]?.userData.anim?.actions.inspect?.stop();
+    gun.inspectEnd = 0;
+  }
+  const inspect = gun.inspectEnd ? clamp(1 - (gun.inspectEnd - time) / 1.65, 0, 1) : 0;
+  const examine = sstep(0,.27,inspect) - sstep(.72,1,inspect);
+  const reloadPhase = gun.reloading ? clamp(1 - (gun.reloadEnd - time) / (W.reload / 1000), 0, 1) : 0;
   // Reload: the gun drops and turns, the magazine is swapped (a wobble, then a bump), the handle is racked.
   let rY = 0, rX = 0, rZ = 0, rP = 0, boltT = -1;
-  if (gun.reloading) {
-    const p = clamp(1 - (gun.reloadEnd - time) / (W.reload / 1000), 0, 1);
+  const bow = models[W.id].userData.bow;
+  if (gun.reloading && !bow) {
+    const p = reloadPhase;
     const a = sstep(0, 0.18, p) - sstep(0.78, 1, p);
     const wob = Math.sin(p * (W.id === 'shotgun' ? 60 : 38)) * (W.id === 'shotgun' ? 0.02 : 0.012) * a * (p > 0.25 && p < 0.7 ? 1 : 0);
-    rY = -0.15 * a + wob + Math.exp(-(((p - 0.6) / 0.025) ** 2)) * 0.03;
-    rX = -0.75 * a; rZ = 0.45 * a;
+    rY = 0.052 * a + wob * 0.48 + Math.exp(-(((p - 0.6) / 0.025) ** 2)) * 0.03;
+    rX = 0.16 * a; rZ = -0.54 * a;
     rP = Math.sin(clamp((p - 0.82) / 0.12, 0, 1) * Math.PI) * 0.05;
     if (W.scope) boltT = p / 0.35;
   } else if (W.scope && time - gun.boltStart < 1.3) boltT = time - gun.boltStart;
   const sw = clamp((gun.switchEnd - time) / (gun.equipDur || 0.35), 0, 1), swE = sw * sw; // pulling the weapon out
   const breath = Math.sin(uTime.value * 1.6) * 0.002 * (1 - gun.zoom);
   feel.lagX += (player.vel.x * Math.cos(player.yaw) - player.vel.z * Math.sin(player.yaw) - feel.lagX) * (1 - Math.exp(-6 * dt));
-  vmPos.copy(VM_BASE).lerp(VM_ADS, gun.zoom);
+  const forge = models[W.id].userData.forge;
+  vmPos.copy(VM_BASE);
+  if (forge) {
+    vmPos.x -= .013;
+    vmPos.y += .009;
+    vmPos.z += .035;
+    const age = time - (forge.firedAt ?? -1);
+    const pulse = (1 - sstep(.018, .126, age)) * (1 - .68 * gun.zoom);
+    forge.shuttle.position.z = forge.travel * pulse;
+    vmPos.y -= .009 * pulse;
+  }
+  if (bow) vmPos.set(-.071,-.118,-.395);
+  vmPos.lerp(VM_ADS, gun.zoom);
   vm.visible = started && player.alive && !scoped;
   vm.position.set(
     vmPos.x + Math.sin(bob) * 0.012 * bobAmt - clamp(swayX, -0.04, 0.04) - feel.lagX * 0.0025 * (1 - gun.zoom),
     vmPos.y + Math.abs(Math.cos(bob)) * 0.01 * bobAmt + clamp(swayY, -0.03, 0.03) + rY - swE * 0.32 - feel.dip * 1.2 + breath,
-    vmPos.z + vmz.x + rP,
+    vmPos.z + (forge ? Math.min(vmz.x,.058) : vmz.x) + rP,
   );
   vm.rotation.set(vmrx.x + rX - swE * 1.0, vmry.x + swE * 0.3, vmrz.x + rZ);
+  const turn = sstep(.06,.32,reloadPhase) - sstep(.67,.99,reloadPhase);
+  if (bow) {
+    const cycle = 1 - clamp((gun.nextFire - time) / (W.interval / 1000), 0, 1);
+    bow.pose(sw > 0 ? 1 : cycle, reloadPhase, gun.zoom, inspect, gun.ammo.bow > 0);
+    vm.position.x += .079 * examine;
+    vm.position.y += .067 * examine - .046 * turn;
+    vm.position.z -= .126 * examine;
+    vm.rotation.y += (.97 - .37 * sstep(.32,.72,inspect)) * examine;
+    vm.rotation.z += .51 * examine - .24 * turn;
+    vm.rotation.x += .15 * turn;
+  } else {
+    vm.position.x -= .066 * turn + .086 * examine;
+    vm.position.z -= .075 * turn + .04 * examine;
+    vm.position.y += .074 * examine;
+    vm.rotation.y += .36 * turn + .65 * examine;
+    vm.rotation.z += (.5 - .88 * sstep(.37,.64,inspect)) * examine;
+    vm.rotation.x += .09 * examine;
+  }
   // Magazine: drops out early in the reload, a fresh one slides in later
   const mag = models[W.id]?.userData.mag;
   if (mag) {
     let off = 0;
     if (gun.reloading) {
-      const p = clamp(1 - (gun.reloadEnd - time) / (W.reload / 1000), 0, 1);
+      const p = reloadPhase;
       off = sstep(0.12, 0.3, p) * (1 - sstep(0.45, 0.64, p));
     }
     mag.position.set(0, -off * 0.32, off * 0.05);
     mag.rotation.x = off * 0.5;
   }
-  models.bow.userData.arrow.visible = W.id !== 'bow' || (time >= gun.nextFire - 0.3 && !gun.reloading && gun.ammo.bow > 0); // the next arrow appears just before you can fire
   // Sniper bolt: lift the handle, pull it back, push it forward, lock it down.
   const bolt = models.sniper.userData.bolt;
   if (bolt) {
@@ -4557,35 +4812,58 @@ function tick(dt) {
   const pump = models.shotgun.userData.pump;
   if (pump) { const pt = clamp((time - gun.pumpStart) / 0.4, 0, 1); pump.position.z = -0.36 + Math.sin(pt * Math.PI) * 0.12; }
   // Sprint pose: gun lowered and turned inwards. Slide: gun tilted.
-  const sp = stance.sprint * (1 - gun.zoom);
+  const sp = stance.sprint * (1 - gun.zoom) * (1 - turn);
   vm.position.x -= sp * 0.06;
   vm.position.y -= sp * 0.06;
   vm.rotation.x -= sp * 0.35;
   vm.rotation.y += sp * 0.7;
-  vm.rotation.z += feel.slideTilt * 2.5;
-  // Knife swing: a side-to-side slash, or a forward stab for the heavy attack
-  if (gun.swingT > 0) {
-    gun.swingT = Math.max(0, gun.swingT - dt);
-    const s = Math.sin((1 - gun.swingT / gun.swingMax) * Math.PI);
-    if (gun.swingHeavy) {
-      vm.position.z -= s * 0.22;
-      vm.position.x -= s * 0.08;
-      vm.rotation.x -= s * 0.5;
-    } else {
-      vm.position.x -= s * 0.14 * gun.swingSide;
-      vm.rotation.y += s * 0.9 * gun.swingSide;
-      vm.rotation.z += s * 0.6 * gun.swingSide;
+  const slidingPose = feel.slideTilt * (1 - gun.zoom);
+  vm.rotation.z += slidingPose * 1.45;
+  vm.position.y -= slidingPose * .32;
+  vm.position.x -= slidingPose * .26;
+  let swing = 0;
+  if (W.melee) {
+    // A short draw arc, alternating cross-body sweeps and a separate lunge.
+    vm.position.y += .044;
+    vm.position.x -= .034;
+    vm.rotation.y += .21;
+    vm.rotation.z += .28 * Math.sin(sw * Math.PI);
+    if (gun.swingT > 0) {
+      if (running) gun.swingT = Math.max(0, gun.swingT - dt);
+      const p = 1 - gun.swingT / gun.swingMax;
+      const wind = sstep(0,.18,p) - sstep(.18,.46,p);
+      swing = sstep(.16,.49,p) - sstep(.54,1,p);
+      if (gun.swingHeavy) {
+        vm.position.z += .041 * wind - .19 * swing;
+        vm.position.x -= .115 * swing;
+        vm.rotation.x += .14 * wind - .29 * swing;
+      } else {
+        const sweep = (swing - wind * .45) * gun.swingSide;
+        vm.position.x -= .12 * sweep + .068 * swing;
+        vm.position.y += .056 * wind - .035 * swing;
+        vm.rotation.y += .74 * sweep;
+        vm.rotation.z += .68 * sweep;
+        vm.rotation.x += .12 * wind;
+      }
     }
   }
-  models[W.id]?.userData.anim?.mixer.update(dt); // the Blender guns' own animations
-  gun.flashT -= dt;
-  muzzleFlash.visible = gun.flashT > 0;
-  muzzleFlash.rotation.z = Math.random() * Math.PI;
-  if (gun.flashT > 0 && !muzzleFlash.userData.sized) { muzzleFlash.userData.sized = true; muzzleFlash.scale.setScalar((W.id === 'shotgun' ? 1.8 : W.id === 'sniper' ? 1.6 : W.id === 'cannon' ? 1.4 : W.id === 'bow' ? 0.4 : 1) * rand(0.8, 1.25)); }
-  if (gun.flashT <= 0) muzzleFlash.userData.sized = false;
-  muzzleLight.intensity = gun.flashT > 0 ? 8 : 0;
+  if (running) models[W.id]?.userData.anim?.mixer.update(dt);
+  const pumpPhase = clamp((time - gun.pumpStart) / .4, 0, 1);
+  poseHands(W.id, models[W.id], reloadPhase, swing, Math.sin(pumpPhase * Math.PI) * .12, skinNow().c ?? W.color);
+  if (gun.lastShotT !== time || !running) gun.flashT = Math.max(0, gun.flashT - dt);
+  muzzleFlash.visible = gun.flashT > 0 && !bow;
+  const pulse = gun.flashT / (W.auto ? .034 : .052);
+  for (const p of muzzleFlash.children) p.material.opacity = pulse * pulse;
+  muzzleLight.intensity = 5 * pulse;
+  gunRim.intensity = 1.65 + pulse * 2.3;
   updateCulling(); // last, once the camera is where this frame will be drawn from
   cullCharacters();
+  // On Low reuse the sun atlas between updates unless the visible cell changed.
+  if (!HIGH && (time >= shadowAt || shadowCell !== cullKey)) {
+    renderer.shadowMap.needsUpdate = true;
+    shadowAt = time + .1;
+    shadowCell = cullKey;
+  }
 }
 
 if (TEST) {
@@ -4612,14 +4890,14 @@ setInterval(() => { if (started) crumb(); }, 2000);
 addEventListener('pagehide', () => crumb(true));
 if (prevCrash) {
   console.warn('The previous session ended unexpectedly:', prevCrash);
-  setTimeout(() => window.showGameError?.(`The last session ended unexpectedly (${prevCrash.mode} on ${prevCrash.map}, ${prevCrash.bots} bots, about ${prevCrash.fps} fps, ${prevCrash.heap ?? '?'} MB). Tell Claude this line so it can be fixed.`), 1500);
+  setTimeout(() => window.showGameError?.(`The last session ended unexpectedly (${prevCrash.mode} on ${prevCrash.map}, ${prevCrash.bots} bots, about ${prevCrash.fps} fps, ${prevCrash.heap ?? '?'} MB). Try Low graphics if this happens again.`), 1500);
   try { localStorage.setItem(CRUMB_KEY, JSON.stringify({ ...prevCrash, clean: true })); } catch {}
 }
 
-// Initial state: show the arena behind the menu
+// Prepare the match once. The lobby itself uses static previews.
 setupMatch();
 started = false;
-try { portraits = renderPortraits(); } catch (err) { console.warn('Portraits failed', err); }
+
 buildPicker();
 buildLooks();
 buildMapPicker();

@@ -406,9 +406,12 @@ export function walnut({ size = 256, seed = 41 } = {}) {
 export function boxUV(geo, w, h, d, tile) {
   const uv = geo.attributes.uv;
   const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]]; // +x -x +y -y +z -z
+  // BoxGeometry stores the six faces consecutively, including subdivisions.
+  const { widthSegments: x, heightSegments: y, depthSegments: z } = geo.parameters;
+  const counts = [(z + 1) * (y + 1), (x + 1) * (z + 1), (x + 1) * (y + 1)];
+  let i = 0;
   for (let f = 0; f < 6; f++) {
-    for (let k = 0; k < 4; k++) {
-      const i = f * 4 + k;
+    for (let k = 0; k < counts[f >> 1]; k++, i++) {
       uv.setXY(i, uv.getX(i) * dims[f][0] / tile, uv.getY(i) * dims[f][1] / tile);
     }
   }
